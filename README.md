@@ -55,7 +55,7 @@ Ein eigener virtueller Audio-Mixer für Windows, in Rust: Ton von Programmen, Mi
 | Plattform | Stand |
 |---|---|
 | Windows 10/11 (WASAPI, Shared Mode) | Hauptentwicklung, getestet, voller Umfang |
-| Linux (ALSA) | soll genauso funktionieren. Baut und besteht die Tests (CI in WSL), ist aber noch nie mit echtem Ton gelaufen. Fehlt noch: Ton einzelner Programme, Echtzeit-Priorität, Installer |
+| Linux (ALSA) | soll genauso funktionieren. Baut und besteht die Tests (CI auf Ubuntu), ist aber noch nie mit echtem Ton gelaufen. Fehlt noch: Ton einzelner Programme, Echtzeit-Priorität, Installer |
 | macOS (CoreAudio, Apple Silicon) | soll genauso funktionieren. Wird von der CI nur kompiliert, ist also noch nie gelaufen. Es fehlt dasselbe wie unter Linux |
 
 ## Aufbau
@@ -93,7 +93,7 @@ Dieselbe Folge über echte Geräte fährt `python tools/click-run.py target/debu
 
 Welche Geräte ein Messlauf benutzen darf: Automatische Sitzungen (KI-Agenten, Skripte ohne jemanden am Rechner) benutzen nur „Voicemeeter In 4“ und „Voicemeeter In 5“, die nach Vereinbarung niemand hört. Alles andere, auch VB-CABLE, das Scarlett und Onboard, kann Teil dessen sein, was gerade zu hören ist; Läufe darüber fährt der Nutzer selbst von Hand.
 
-Die Toolchain gibt `rust-toolchain.toml` vor, die CI läuft auf einem Self-hosted-Windows-Runner (`.github/workflows/ci.yml`). `scripts\test-release.ps1` prüft Zip, Installation und Deinstallation ohne Build und ohne echte Installation.
+Die Toolchain gibt `rust-toolchain.toml` vor, die CI läuft auf gehosteten Runnern von GitHub (Windows, Linux, macOS nebeneinander, `.github/workflows/ci.yml`); Release und Rolling-Build bauen auf dem eigenen Windows-Runner. `scripts\test-release.ps1` prüft Zip, Installation und Deinstallation ohne Build und ohne echte Installation.
 
 ## Installieren
 

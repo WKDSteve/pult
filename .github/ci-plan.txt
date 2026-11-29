@@ -1,0 +1,17 @@
+# The paths every job of ci.yml reads (git pathspecs), named once: the job `plan` (appkit ci-kit/plan, format in
+# ci-kit/ci_plan.py) marks a job `reuse` when an earlier run of an ancestor had it green and none of its paths changed
+# since. ci-kit/check (job hygiene) holds ci.yml to this file.
+visibility: public
+
+# What changes every job: the tools, the workflows, the locks and manifests, the toolchain.
+@common = tools,.github,.gitattributes,.cargo,Cargo.toml,Cargo.lock,deny.toml,rust-toolchain.toml,rustfmt.toml
+
+rust = @common,crates,scripts,assets,examples
+linux = @common,crates,assets,examples
+macos = @common,crates,assets,examples
+# The remote control page against the demo hub, and the test sheets.
+page = @common,crates,assets,examples,TESTS,.testing.lua
+# No paths: hygiene runs for every new tree (it is the cheap one, and it reads the whole tree).
+hygiene =
+# No paths either: an allowance of lock-age-allow.json ends on a day, so the same lock file can turn red.
+lock-age =

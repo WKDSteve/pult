@@ -17,7 +17,7 @@ A personal virtual audio mixer for Windows in Rust (Linux and macOS are meant to
 - `unsafe` only in the `ffi` module of `pult-engine`, in `pult-app` and in `pult-plughost`.
 - Measuring runs of an automatic session use only "Voicemeeter In 4" and "Voicemeeter In 5"; every other device may be
   what someone is listening to (README, "Bauen und prüfen").
-- CI runs on the author's self-hosted Windows runner (`.github/workflows/ci.yml`); no `pull_request` trigger on purpose.
+- CI runs on GitHub's hosted runners (`.github/workflows/ci.yml`: Windows, Linux, macOS side by side after the `plan` job of appkit ci-kit; the paths of every job in `.github/ci-plan.txt`); release and rolling build stay on the author's self-hosted Windows runner. No `pull_request` trigger on purpose (`tools/check-workflows.py` keeps both).
 
 ## Checks
 

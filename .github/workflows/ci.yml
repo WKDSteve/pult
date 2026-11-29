@@ -1,20 +1,32 @@
 # CI of pult.
 #
-# Runs on a self-hosted runner (the author's Windows machine), by choice: pult is
-# developed on Windows, and Linux is reached through its WSL. Without a running runner a push stays "Queued". No
-# `pull_request` trigger on purpose: a pull request would run its own workflow with the author's
-# rights on this machine.
+# Runs on GitHub-hosted runners: the repository is public, and so is everything it fetches (appkit through Cargo,
+# Playwright and axe through tools/page-check, testing.nvim and lib.nvim for the sheets), so no job needs a secret or
+# the author's machine. Pushes to main and to branches ci/<name> start it, and a run by hand; no `pull_request` trigger
+# (tools/check-workflows.py keeps it so). The release and the rolling build stay on the self-hosted Windows runner.
 #
-# Tools (rustup, cargo-audit, cargo-deny, python, node, pnpm, Chrome) are expected on the PATH and
-# print their versions; the Rust toolchain is the one rust-toolchain.toml names, so local builds and CI use
-# the same. The tests need no audio device: everything device-free lives in pult-core.
+# The jobs run side by side (plan ALL/ci-der-app-familie-vorlage-und-optimierung of the tasks-vault) after the job plan
+# (appkit ci-kit/plan): `testing ci reuse` of testing.nvim decides per job whether an earlier push run of this workflow
+# had it green for an ancestor with its paths unchanged since; such a job is skipped (shown as "reuse" in the summary
+# of plan, and as skipped in the run, never silently green). The paths of every job are named once, in
+# .github/ci-plan.txt, not as filters per job. A run by hand with `full` takes nothing over.
+#
+# The Rust toolchain is the one rust-toolchain.toml names (rustup installs it at the first cargo), so local builds and CI
+# use the same. The tests need no audio device: everything device-free lives in pult-core. A failed step stops its job
+# (tools/check-workflows.py: no always(), cancelled() or failure() but for the upload of the snapshot diffs).
 
 name: ci
 
 on:
   push:
-    branches: [main]
+    # A branch ci/<name> runs the same CI before its commits land on main; the rolling build reads only main.
+    branches: [main, "ci/**"]
   workflow_dispatch:
+    inputs:
+      full:
+        description: "run every job, take nothing over from earlier runs"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,33 +34,135 @@ permissions:
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   # On main a run that started is finished, so that busy days still give green runs (and rolling builds); GitHub keeps
-  # one newer run waiting and drops the older waiting ones. Other refs still cancel the run they replace.
+  # one newer run waiting and drops the older waiting ones, and the newer run takes over what the finished ones had
+  # green (plan). Other refs cancel the run they replace; its jobs that were green before the cancel count too.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always
+  NODE_VERSION: "26"
+  PNPM_VERSION: "10.29.2"
 
-# `shell: bash` resolves to the WSL launcher on this machine; Git Bash is named explicitly, in
-# 8.3 form because the shell string is split at spaces.
+# Git Bash on the Windows images, bash elsewhere; both with -e -o pipefail.
 defaults:
   run:
-    shell: C:\PROGRA~1\Git\bin\bash.exe --noprofile --norc -e -o pipefail {0}
+    shell: bash
 
 jobs:
-  rust:
-    runs-on: [self-hosted, windows]
-    timeout-minutes: 30
+  # Which jobs this run needs (appkit ci-kit/plan): the paths of every job are in .github/ci-plan.txt. In doubt (API or
+  # git error, job never seen, `full`) a job runs: the plan never fails the run for a failed query.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read # the job results of earlier runs
+      contents: read # the commits they ran on
+    outputs:
+      results: ${{ steps.plan.outputs.results }}
+      parts: ${{ steps.plan.outputs.parts }}
     steps:
-      # Actions are pinned by commit; the comment names the tag.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
         with:
           persist-credentials: false
+      - id: plan
+        uses: WKDSteve/appkit/ci-kit/plan@552ff9b50a45b80f3428eb0efb836ae7a3546a59 # v0.88.0
+        with:
+          full: ${{ inputs.full }}
+          token: ${{ github.token }}
+
+  # The quick checks, before any build: the shape of this workflow, the tools testing themselves, control characters,
+  # colours, process starts, the rules of the workflows, the appkit pin, the copy of the release kit, formatting and the
+  # supply chain.
+  hygiene:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.results).hygiene != 'reuse' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
+        with:
+          persist-credentials: false
+      # The shape of this workflow (appkit ci-kit/check, from the pinned kit): every action on a commit, the kit on one,
+      # plan first and read by every job, every job of .github/ci-plan.txt present.
+      - uses: WKDSteve/appkit/ci-kit/check@552ff9b50a45b80f3428eb0efb836ae7a3546a59 # v0.88.0
+      - run: python3 -m unittest discover tools
+      - run: python3 tools/check-control-chars.py
+      # Every colour of the remote control page comes from palette.css (generated from the icon by the app icons
+      # tool of the tasks vault); a hex colour or a colour function in any other stylesheet is refused. Copy of
+      # appkit's tool.
+      - run: python3 tools/check-color-literals.py --root crates/pult-hub/ui --tokens crates/pult-hub/ui/palette.css
+      # No process is started by hand outside the files of tools/process-starts.allow (docs/PROCESSES.md). Copy of
+      # appkit's tool.
+      - run: python3 tools/check-process-starts.py
+      # The rules the workflows must keep (pins, runners, rights, a release stays a draft).
+      - run: python3 tools/check-workflows.py
+      # appkit by one tag in Cargo.lock and one commit in the workflows, and the tag still names that commit.
+      - run: python3 tools/check-appkit-pin.py
+      # scripts/uninstall-entry.ps1 is the file of appkit's release kit at the commit the workflows pin it to. Copy of
+      # appkit's tool.
+      - run: python3 tools/check-release-kit-copy.py
+      - run: cargo fmt --all --check
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-audit,cargo-deny
+      # The supply chain: known advisories, licenses, sources. The three ignored advisories
+      # (zvariant, zbus_names, zvariant_derive unmaintained) reach the lock file only through
+      # the Linux build: accesskit_unix (eframe's screen reader bridge) and ksni (the tray).
+      - run: >-
+          cargo audit --deny warnings
+          --ignore RUSTSEC-2026-0370 --ignore RUSTSEC-2026-0371 --ignore RUSTSEC-2026-0372
+      - run: cargo deny check
+
+  # No crate version younger than a week (a hijacked release is caught within hours, usually); one request a second to
+  # crates.io, some minutes without the dates of an earlier run, so a job of its own beside hygiene. The publication
+  # dates are kept between runs in the cache of GitHub (a hosted runner starts without them); a branch ci/<name> reads
+  # the dates of main but cannot write them, and nothing in this job builds a crate. The cache is saved by the step after
+  # the check, which runs only when the check went through: a half cache under the key of Cargo.lock would be a hit for
+  # every later run and never be completed. It runs for every new tree (no paths in the plan file): an allowance of
+  # lock-age-allow.json ends on a day, so the same lock file can turn red. A bump of appkit (its tools/bump-apps.py
+  # --hold-back) runs the check too.
+  lock-age:
+    needs: plan
+    # A name with a hyphen is read by index: `.lock-age` would be a minus.
+    if: ${{ fromJSON(needs.plan.outputs.results)['lock-age'] != 'reuse' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
+        with:
+          persist-credentials: false
+      - id: lock-age-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/lock-age-cache.json
+          key: lock-age-${{ hashFiles('Cargo.lock') }}
+          restore-keys: lock-age-
+      - env:
+          LOCK_AGE_CACHE: ${{ runner.temp }}/lock-age-cache.json
+        run: python3 tools/check-lock-age.py --min-days 7
+      - if: ${{ steps.lock-age-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/lock-age-cache.json
+          key: lock-age-${{ hashFiles('Cargo.lock') }}
+
+  rust:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.results).rust != 'reuse' }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Installs the toolchain of rust-toolchain.toml when it is missing, then names it.
       - run: rustup show active-toolchain || rustup toolchain install
-      - run: rustc --version && cargo --version && cargo audit --version && cargo deny --version
-      - run: cargo fmt --all --check
+      - run: rustc --version && cargo --version
+      # The release zip from stand-ins for the programs, and its install and uninstall into temp places.
+      - run: pwsh -NoProfile -File scripts/test-release.ps1
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # pult-app's snapshot tests render through wgpu on this machine's GPU (or WARP).
+      # pult-app's snapshot tests render through wgpu (WARP on the hosted runner).
       - run: cargo test --workspace --locked
       # The entry of Settings > Apps is the window program itself (pult-app --uninstall): the build of
       # this job removes a temp install with it, through the same script that checks the release zip.
@@ -63,54 +177,80 @@ jobs:
             crates/pult-app/tests/snapshots/*.new.png
             crates/pult-app/tests/snapshots/*.diff.png
           if-no-files-found: ignore
-      # The supply chain: known advisories, licenses, sources. The three ignored advisories
-      # (zvariant, zbus_names, zvariant_derive unmaintained) reach the lock file only through
-      # the Linux build: accesskit_unix (eframe's screen reader bridge) and ksni (the tray).
-      - run: >-
-          cargo audit --deny warnings
-          --ignore RUSTSEC-2026-0370 --ignore RUSTSEC-2026-0371 --ignore RUSTSEC-2026-0372
-      - run: cargo deny check
-      # No crate version younger than a week (a hijacked release is caught within hours, usually); one request a
-      # second to crates.io, some minutes. A bump of appkit (its tools/bump-apps.py --hold-back) runs it too.
-      - run: python tools/check-lock-age.py --min-days 7
 
-  # pult is meant to work on Linux and macOS as on Windows. Linux runs for real in the WSL of this
-  # machine (its tests need no audio device; the build stays in the home of the WSL, off the slow
-  # way to the Windows disk). macOS is only compiled, since no such machine is here.
-  other-systems:
-    runs-on: [self-hosted, windows]
+  # pult is meant to work on Linux and macOS as on Windows. Linux builds and tests for real (its tests need no audio
+  # device; ALSA and the window libraries are only linked, Mesa's software Vulkan renders the snapshots).
+  linux:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.results).linux != 'reuse' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
         with:
           persist-credentials: false
+      - name: The libraries cpal and eframe link against
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -q -y --no-install-recommends pkg-config libasound2-dev libxkbcommon-dev libwayland-dev mesa-vulkan-drivers
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: rustup show active-toolchain || rustup toolchain install
-      - run: rustup target add aarch64-apple-darwin
-      - run: cargo clippy --workspace --all-targets --locked --target aarch64-apple-darwin -- -D warnings
-      - run: >-
-          wsl.exe -d archlinux --cd "$(pwd -W)" -- bash -lc
-          'export CARGO_TARGET_DIR=$HOME/.cache/pult-ci-target;
-          cargo clippy --workspace --all-targets --locked -- -D warnings &&
-          cargo test --workspace --locked'
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      # A snapshot that does not match leaves <name>.new.png and <name>.diff.png beside it.
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (node24)
+        with:
+          name: snapshot-diffs-linux
+          path: |
+            crates/pult-app/tests/snapshots/*.new.png
+            crates/pult-app/tests/snapshots/*.diff.png
+          if-no-files-found: ignore
 
-  # The remote control page in the Chrome of this machine against the demo hub, which touches no audio device:
-  # pairing, controls, refusals, the policy, and axe in light and dark (any violation is red). Playwright and axe
-  # come at fixed versions from tools/page-check, with node and pnpm from the PATH; pult has no other Node part.
+  # macOS is compiled on a Mac of GitHub (clippy, no tests yet: no such machine is here to look at a failure).
+  macos:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.results).macos != 'reuse' }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  # The remote control page in Chrome against the demo hub, which touches no audio device: pairing, controls, refusals,
+  # the policy, and axe in light and dark (any violation is red). Playwright and axe come at fixed versions from
+  # tools/page-check; pult has no other Node part. Then the test sheets (TESTS/sheets, .testing.lua) at a fixed version
+  # of testing.nvim; --strict: a sheet that could not run is red here. Browser sheets only: a window on the runner is an
+  # open question.
   page:
-    runs-on: [self-hosted, windows]
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.results).page != 'reuse' }}
+    runs-on: windows-2025
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
         with:
           persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: pnpm
+        run: npm install --global "pnpm@${PNPM_VERSION}"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: rustup show active-toolchain || rustup toolchain install
       - run: node --version && pnpm --version
       - run: pnpm --dir tools/page-check install --frozen-lockfile
       - run: cargo build -p pult-hub --example demo-hub --locked
       - run: node tools/page-check.mjs tools/page-check/node_modules target/debug/examples/demo-hub.exe
-      # The test sheets (TESTS/sheets, .testing.lua) at a fixed version of testing.nvim; --strict: a sheet that could
-      # not run is red here, this job exists to prove it. Browser sheets only: a window on the runner is an open question.
-      # nvim comes from the PATH.
+      # Neovim for testing.nvim (the sheets): the version plan uses too.
+      - uses: rhysd/action-setup-vim@febef33995d6649302e9d88dda81e071b68f16a7 # v1
+        with:
+          neovim: true
+          version: v0.12.2
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
         with:
           repository: WKDSteve/testing.nvim
@@ -126,30 +266,3 @@ jobs:
       - run: nvim -n -i NONE --headless -u NONE -l .deps/testing.nvim/scripts/testing.lua sheets run --all --root . --engine browser --strict
         env:
           LIB_NVIM_DIR: ${{ github.workspace }}/.deps/lib.nvim
-
-  # A control or invisible character in a tracked text file is refused; the tool tests itself.
-  hygiene:
-    runs-on: [self-hosted, windows]
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
-        with:
-          persist-credentials: false
-      - run: python -m unittest discover tools
-      - run: python tools/check-control-chars.py
-      # Every colour of the remote control page comes from palette.css (generated from the icon by the app icons
-      # tool of the tasks vault); a hex colour or a colour function in any other stylesheet is refused. Copy of
-      # appkit's tool.
-      - run: python tools/check-color-literals.py --root crates/pult-hub/ui --tokens crates/pult-hub/ui/palette.css
-      # No process is started by hand outside the files of tools/process-starts.allow (docs/PROCESSES.md). Copy of
-      # appkit's tool.
-      - run: python tools/check-process-starts.py
-      # The rules the workflows must keep (pins, runner, rights, a release stays a draft).
-      - run: python tools/check-workflows.py
-      # appkit by one tag in Cargo.lock and one commit in the workflows, and the tag still names that commit.
-      - run: python tools/check-appkit-pin.py
-      # scripts/uninstall-entry.ps1 is the file of appkit's release kit at the commit the workflows pin it to. Copy of
-      # appkit's tool.
-      - run: python tools/check-release-kit-copy.py
-      # The release zip from stand-ins for the programs, and its install and uninstall into temp places.
-      - run: pwsh -NoProfile -File scripts/test-release.ps1

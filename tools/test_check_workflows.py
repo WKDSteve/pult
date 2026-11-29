@@ -27,6 +27,9 @@ def real():
 # appkit (tools/bump-apps.py there) does not have to touch the tests.
 PIN = re.search(rf"{KIT}/publish@([0-9a-f]{{40}})", real()["release.yml"]).group(1)
 
+# The triggers of ci.yml (`on:` up to the next key at column zero), read as well: what replaces them is the sabotage.
+CI_TRIGGERS = re.search(r"^on:\n.*?(?=^\S)", real()["ci.yml"], re.M | re.S).group(0)
+
 
 # The token of a publish job: it writes the release and attests its files (appkit's release-kit).
 PUBLISH_PERMISSIONS = (
@@ -96,6 +99,13 @@ class Rules(unittest.TestCase):
     def test_a_job_on_a_hosted_runner_is_found(self):
         self.found(sabotaged("release.yml", "    runs-on: [self-hosted, windows]", "    runs-on: ubuntu-latest"), "not [self-hosted, windows]")
 
+    # The CI runs on GitHub's runners (appkit ci-kit), on an image of a named version.
+    def test_a_ci_job_on_the_authors_machine_is_found(self):
+        self.found(sabotaged("ci.yml", "    runs-on: windows-2025", "    runs-on: [self-hosted, windows]"), "not a hosted image of a named version")
+
+    def test_a_ci_job_on_a_latest_image_is_found(self):
+        self.found(sabotaged("ci.yml", "    runs-on: ubuntu-24.04", "    runs-on: ubuntu-latest"), "not a hosted image of a named version")
+
     def test_a_job_without_a_timeout_is_found(self):
         self.found(sabotaged("ci.yml", "    timeout-minutes: 10\n", "", 1), "no timeout-minutes")
 
@@ -126,10 +136,10 @@ class Rules(unittest.TestCase):
         self.found(sabotaged("ci.yml", "  workflow_dispatch:\n", "  workflow_dispatch:\n  pull_request:\n"), "pull request")
 
     def test_an_inline_pull_request_trigger_is_found(self):
-        self.found(sabotaged("ci.yml", "on:\n  push:\n    branches: [main]\n  workflow_dispatch:\n", "on: [push, pull_request]\n"), "pull request")
+        self.found(sabotaged("ci.yml", CI_TRIGGERS, "on: [push, pull_request]\n"), "pull request")
 
     def test_a_scalar_pull_request_trigger_is_found(self):
-        self.found(sabotaged("ci.yml", "on:\n  push:\n    branches: [main]\n  workflow_dispatch:\n", "on: pull_request\n"), "pull request")
+        self.found(sabotaged("ci.yml", CI_TRIGGERS, "on: pull_request\n"), "pull request")
 
     def test_a_comment_trigger_is_found(self):
         self.found(sabotaged("ci.yml", "  workflow_dispatch:\n", "  workflow_dispatch:\n  issue_comment:\n"), "outside event")
@@ -361,7 +371,7 @@ class Rules(unittest.TestCase):
         self.found(sabotaged("rolling.yml", "          expect: 1\n", "          expect: 1\n          draft: false\n"), "publishes a draft")
 
     def test_a_workflow_without_a_trigger_is_found(self):
-        self.found(sabotaged("ci.yml", "on:\n  push:\n    branches: [main]\n  workflow_dispatch:\n", ""), "no trigger")
+        self.found(sabotaged("ci.yml", CI_TRIGGERS, ""), "no trigger")
 
     def test_a_publish_job_with_read_only_is_found(self):
         self.found(sabotaged("release.yml", "    permissions:\n      contents: write\n", "    permissions:\n      contents: read\n"), "needs contents: write")

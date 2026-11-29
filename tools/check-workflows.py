@@ -3,8 +3,8 @@
 
     python tools/check-workflows.py [--online] [--dir .github/workflows]
 
-The workflows run on the author's self-hosted Windows runner and publish
-releases, so a few rules are kept by a check instead of by memory. The files are read by a small
+The release and the rolling build run on the author's self-hosted Windows runner and publish
+releases, the CI on GitHub's runners, so a few rules are kept by a check instead of by memory. The files are read by a small
 parser of the YAML these workflows use (block mappings and lists, flow lists, block scalars; no
 anchors, no flow mappings, no multi-line plain scalars): anything it does not know is a problem, never
 a pass. The rules are then about the structure, so a comment, a different spelling of a trigger or a
@@ -13,7 +13,9 @@ renamed file does not get around them:
   * only ci.yml, release.yml and rolling.yml exist (a new workflow gets its rules here first);
   * every `uses:` is pinned by a full commit and names its tag in a comment (NREL-03);
   * all actions of appkit's release-kit use the same commit;
-  * every job runs on `[self-hosted, windows]` and has a timeout;
+  * every job of release.yml and rolling.yml runs on `[self-hosted, windows]`, every job of ci.yml on a hosted
+    image of a named version (`ubuntu-24.04`, `windows-2025`, `macos-15`; never `-latest`, never the author's
+    machine); every job has a timeout;
   * no workflow reacts to a pull request or a comment (it would run on the author's machine);
   * the token: `permissions: contents: read` for the whole workflow, `contents: write` only in the
     jobs that publish (release: publish; rolling: prepare, publish), and `id-token: write` with
@@ -53,6 +55,8 @@ WRITE_COMMANDS = re.compile(
 )
 DRAFT_OFF = re.compile(r"draft\s*[=:]\s*['\"]?(?:false|no|off|0)\b", re.I)
 EXPECTED = ("ci.yml", "release.yml", "rolling.yml")
+# The runners of ci.yml: a hosted image of a named version, never `-latest`.
+HOSTED_IMAGE = re.compile(r"(?:ubuntu-[0-9]+\.[0-9]+|windows-[0-9]{4}|macos-[0-9]+)")
 # Events that hand the workflow to someone who is not the maintainer.
 OUTSIDE_EVENTS = {"pull_request", "pull_request_target", "pull_request_review", "pull_request_review_comment", "issue_comment", "issues", "discussion", "discussion_comment", "fork", "watch"}
 ALLOWED_EVENTS = {"ci.yml": {"push", "workflow_dispatch"}, "release.yml": {"push"}, "rolling.yml": {"workflow_run"}}
@@ -324,7 +328,12 @@ def check_common(name, text, wf):
         problems.append(f"{name}: no jobs found")
     for job, body in jobs.items():
         runs_on = body.get("runs-on")
-        if runs_on != ["self-hosted", "windows"]:
+        if name == "ci.yml":
+            # The CI runs on GitHub's runners (the repository is public; appkit ci-kit), never on the author's machine,
+            # and on an image of a named version: `-latest` moves under a green run without a commit.
+            if not (isinstance(runs_on, str) and HOSTED_IMAGE.fullmatch(runs_on)):
+                problems.append(f"{name}: job {job} runs on {runs_on or 'nothing named'}, not a hosted image of a named version (ubuntu-24.04, windows-2025, macos-15)")
+        elif runs_on != ["self-hosted", "windows"]:
             problems.append(f"{name}: job {job} runs on {runs_on or 'nothing named'}, not [self-hosted, windows]")
         if not re.fullmatch(r"[0-9]+", str(body.get("timeout-minutes", ""))):
             problems.append(f"{name}: job {job} has no timeout-minutes")
