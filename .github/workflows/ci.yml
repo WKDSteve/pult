@@ -65,7 +65,7 @@ jobs:
         with:
           persist-credentials: false
       - id: plan
-        uses: WKDSteve/appkit/ci-kit/plan@552ff9b50a45b80f3428eb0efb836ae7a3546a59 # v0.88.0
+        uses: WKDSteve/appkit/ci-kit/plan@3ff46197239749472fa26c85a2db5d7fafcc4469 # v0.89.0
         with:
           full: ${{ inputs.full }}
           token: ${{ github.token }}
@@ -84,7 +84,7 @@ jobs:
           persist-credentials: false
       # The shape of this workflow (appkit ci-kit/check, from the pinned kit): every action on a commit, the kit on one,
       # plan first and read by every job, every job of .github/ci-plan.txt present.
-      - uses: WKDSteve/appkit/ci-kit/check@552ff9b50a45b80f3428eb0efb836ae7a3546a59 # v0.88.0
+      - uses: WKDSteve/appkit/ci-kit/check@3ff46197239749472fa26c85a2db5d7fafcc4469 # v0.89.0
       - run: python3 -m unittest discover tools
       - run: python3 tools/check-control-chars.py
       # Every colour of the remote control page comes from palette.css (generated from the icon by the app icons
