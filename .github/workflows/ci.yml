@@ -115,10 +115,9 @@ jobs:
 
   # No crate version younger than a week (a hijacked release is caught within hours, usually); one request a second to
   # crates.io, some minutes without the dates of an earlier run, so a job of its own beside hygiene. The publication
-  # dates are kept between runs in the cache of GitHub (a hosted runner starts without them); a branch ci/<name> reads
-  # the dates of main but cannot write them, and nothing in this job builds a crate. The cache is saved by the step after
-  # the check, which runs only when the check went through: a half cache under the key of Cargo.lock would be a hit for
-  # every later run and never be completed. It runs for every new tree (no paths in the plan file): an allowance of
+  # dates are kept between runs in the cache of GitHub (a hosted runner starts without them) by appkit ci-kit/lock-age,
+  # which saves them only after a check that went through; a branch ci/<name> reads the dates of main but cannot write
+  # them, and nothing in this job builds a crate. It runs for every new tree (no paths in the plan file): an allowance of
   # lock-age-allow.json ends on a day, so the same lock file can turn red. A bump of appkit (its tools/bump-apps.py
   # --hold-back) runs the check too.
   lock-age:
@@ -131,20 +130,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
         with:
           persist-credentials: false
-      - id: lock-age-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: WKDSteve/appkit/ci-kit/lock-age@ee62ddf701bde58c6efa43e7d1312913cc5d4af7 # v0.90.1
         with:
-          path: ${{ runner.temp }}/lock-age-cache.json
-          key: lock-age-${{ hashFiles('Cargo.lock') }}
-          restore-keys: lock-age-
-      - env:
-          LOCK_AGE_CACHE: ${{ runner.temp }}/lock-age-cache.json
-        run: python3 tools/check-lock-age.py --min-days 7
-      - if: ${{ steps.lock-age-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/lock-age-cache.json
-          key: lock-age-${{ hashFiles('Cargo.lock') }}
+          min-days: "7"
 
   rust:
     needs: plan
