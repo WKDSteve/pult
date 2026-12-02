@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod binding;
+pub mod check_start;
 pub mod console;
 pub mod equalizer;
 pub mod layout;

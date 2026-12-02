@@ -471,6 +471,18 @@ fn main() -> ExitCode {
         ffi::attach_parent_console();
         return uninstall::run(&uninstall::PRODUCT, std::env::args().skip(1));
     }
+    // `--check-start`: would the window start? One line, no window, no device, no claim of the
+    // instance (`pult_app::check_start`).
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(asked) = appkit_core::check_start::requested(&args) {
+        let code = match asked {
+            Ok(()) => appkit_core::check_start::answer(&pult_app::check_start::report(
+                settings::default_path(),
+            )),
+            Err(why) => appkit_core::check_start::usage(&format!("pult-app: {why}")),
+        };
+        return ExitCode::from(u8::try_from(code).unwrap_or(1));
+    }
     let start = start::parse(std::env::args().skip(1));
     if !matches!(
         start,

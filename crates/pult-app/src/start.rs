@@ -19,6 +19,9 @@ usage: pult-app [PROFILE | --demo | --tray]
   --tray    the profile opened last, with the window in the tray
   --help    this text
   --version the version
+  --check-start
+            would the window start? one line appkit-check-start/1 (settings, the profile
+            opened last), no window and no device; it proves no render
   --uninstall
             (Windows) remove the install this program is part of, as Settings > Apps does;
             it asks first, in a window (--yes: no question and no window)

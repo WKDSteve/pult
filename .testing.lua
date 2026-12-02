@@ -18,6 +18,9 @@ return {
       ["demo-window"] = {
         build = { "cargo", "build", "-p", "pult-app", "--locked" },
         run = { "target/debug/pult-app.exe", "--demo" },
+        -- `testing check-start`: the same program asked without a window (appkit-check-start/1: settings, the profile
+        -- opened last), with this env, so its settings are the run's. No render is proven; the sheet is the real start.
+        check_start = { exe = "target/debug/pult-app.exe", args = { "--check-start" } },
         env = { APPDATA = "${temp}" },
         window = "pult",
         ended_early = "a pult is running already on this desktop: close it to run this sheet",
