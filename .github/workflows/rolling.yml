@@ -62,7 +62,7 @@ jobs:
       short: ${{ steps.prepare.outputs.short }}
     steps:
       - id: prepare
-        uses: WKDSteve/appkit/release-kit/prepare@ee62ddf701bde58c6efa43e7d1312913cc5d4af7 # v0.90.1
+        uses: WKDSteve/appkit/release-kit/prepare@f638a71b6b449923d7b0572d9d04c0a4737a01ff # v0.95.0
         with:
           sha: ${{ github.event.inputs.sha }}
           channels: latest
@@ -164,7 +164,7 @@ jobs:
           path: dist
           merge-multiple: true
       - if: ${{ steps.tip.outputs.current == 'true' }}
-        uses: WKDSteve/appkit/release-kit/publish@ee62ddf701bde58c6efa43e7d1312913cc5d4af7 # v0.90.1
+        uses: WKDSteve/appkit/release-kit/publish@f638a71b6b449923d7b0572d9d04c0a4737a01ff # v0.95.0
         with:
           token: ${{ github.token }}
           tag: latest
