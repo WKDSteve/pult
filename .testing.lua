@@ -1,7 +1,69 @@
 -- .testing.lua -- what the test sheets of this repository run against (testing.nvim, docs/SHEETS.md there). The sheets
 -- in TESTS/sheets only name an app; how it starts is here, under testing.nvim's trust gate. pult has no Lua spec.
+--
+-- `ci`: the pipeline of `testing ci` / `testing ci commit` (testing.nvim docs/CI.md, "Native apps") as process steps,
+-- so a commit is checked in a worktree of its own and never in the checkout other sessions work in. pult has no Lua
+-- spec, so `--quick` has no spec selection to make: `quick` is the cheap part that reaches every diff (format and the
+-- repository's own checks), `full` adds clippy and the Rust tests, as the jobs hygiene and rust of the CI. `browser` is
+-- the page check of the job page (Chrome, axe): not in `full`, it needs the Chrome of the machine; run it by name
+-- (`--profile=browser`). A worktree has no `target/` and no `node_modules`: start the run with CARGO_TARGET_DIR set to
+-- the target of the main checkout (cargo locks it), pnpm links from its store. cargo and node live on Windows, not in
+-- WSL2: start a quick run with `--no-wsl`.
+
+-- On Windows pnpm is a shell script libuv cannot spawn, so the step starts the pnpm.cmd shim; elsewhere it is `pnpm`.
+local windows = package.config:sub(1, 1) == "\\"
+local pnpm = windows and "pnpm.cmd" or "pnpm"
+local exe = windows and ".exe" or ""
 
 return {
+  ci = {
+    default = "full",
+    profiles = {
+      quick = { "fmt", "tools-test", "control-chars", "color-literals", "process-starts" },
+      full = { "quick", "clippy", "test" },
+      browser = { "page-install", "page-build", "page-check" },
+    },
+    steps = {
+      fmt = { run = { "cargo", "fmt", "--all", "--check" } },
+      ["tools-test"] = { run = { "python", "-m", "unittest", "discover", "tools" }, timeout = "5m" },
+      ["control-chars"] = { run = { "python", "tools/check-control-chars.py" }, timeout = "2m" },
+      ["color-literals"] = {
+        run = {
+          "python",
+          "tools/check-color-literals.py",
+          "--root",
+          "crates/pult-hub/ui",
+          "--tokens",
+          "crates/pult-hub/ui/palette.css",
+        },
+        timeout = "2m",
+      },
+      ["process-starts"] = { run = { "python", "tools/check-process-starts.py" }, timeout = "2m" },
+      clippy = {
+        run = { "cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings" },
+        timeout = "40m",
+      },
+      test = { run = { "cargo", "test", "--workspace", "--locked" }, timeout = "40m" },
+      ["page-install"] = {
+        run = { pnpm, "--dir", "tools/page-check", "install", "--frozen-lockfile", "--prefer-offline" },
+        timeout = "10m",
+      },
+      ["page-build"] = {
+        run = { "cargo", "build", "-p", "pult-hub", "--example", "demo-hub", "--locked" },
+        timeout = "30m",
+      },
+      -- the demo hub from the target the run builds into (CARGO_TARGET_DIR, else target/)
+      ["page-check"] = {
+        run = {
+          "node",
+          "tools/page-check.mjs",
+          "tools/page-check/node_modules",
+          (os.getenv("CARGO_TARGET_DIR") or "target") .. "/debug/examples/demo-hub" .. exe,
+        },
+        timeout = "10m",
+      },
+    },
+  },
   sheets = {
     -- the Chrome of the machine, like tools/page-check.mjs; playwright-core comes at a fixed version from that folder
     browser = { playwright_dir = "tools/page-check", channel = "chrome" },
