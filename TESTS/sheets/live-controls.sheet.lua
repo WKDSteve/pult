@@ -35,13 +35,13 @@ return {
       expect = "document.querySelector('[aria-label^=\"Gain of CABLE\"]').value === '1'",
       note = "and the fader stays where the state says",
     },
-    { click = { role = "button", name = "Mute CABLE Output (VB-Audio Virtual Cable)" }, note = "mute CABLE" },
+    { click = 'role=button[name="Mute CABLE Output (VB-Audio Virtual Cable)"]', note = "mute CABLE" },
     {
       wait = "document.querySelector('[aria-label^=\"Mute CABLE\"]').getAttribute('aria-pressed') === 'true'",
       note = "the mute comes back through the state",
     },
     { shot = "muted" },
-    { click = { role = "button", name = "Mute CABLE Output (VB-Audio Virtual Cable)" }, note = "and off again" },
+    { click = 'role=button[name="Mute CABLE Output (VB-Audio Virtual Cable)"]', note = "and off again" },
     {
       wait = "document.querySelector('[aria-label^=\"Mute CABLE\"]').getAttribute('aria-pressed') === 'false'",
     },

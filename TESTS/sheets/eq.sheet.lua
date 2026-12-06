@@ -20,7 +20,7 @@ return {
       expect = "document.querySelector('[aria-label=\"EQ of A2\"]').getAttribute('aria-pressed') === 'true'",
       note = "the equalizer of A2 is on",
     },
-    { click = { role = "button", name = "EQ of A2" }, note = "switch it off" },
+    { click = 'role=button[name="EQ of A2"]', note = "switch it off" },
     {
       wait = "document.querySelector('[aria-label=\"EQ of A2\"]').getAttribute('aria-pressed') === 'false'",
       note = "the state says it is off",
@@ -30,7 +30,7 @@ return {
       note = "the other bus keeps its equalizer",
     },
     { shot = "eq-off" },
-    { click = { role = "button", name = "EQ of A2" }, note = "and on again" },
+    { click = 'role=button[name="EQ of A2"]', note = "and on again" },
     {
       wait = "document.querySelector('[aria-label=\"EQ of A2\"]').getAttribute('aria-pressed') === 'true'",
     },

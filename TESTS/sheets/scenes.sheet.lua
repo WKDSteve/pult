@@ -18,7 +18,7 @@ return {
       timeout = 10000,
       note = "paired: the two scenes of the profile",
     },
-    { click = { role = "button", name = "Abend" }, note = "the quiet scene" },
+    { click = 'role=button[name="Abend"]', note = "the quiet scene" },
     {
       wait = "document.getElementById('notice').textContent.includes('scene Abend')",
       note = "the scene is confirmed",
@@ -32,7 +32,7 @@ return {
       note = "the microphone is open",
     },
     { shot = "abend" },
-    { click = { role = "button", name = "Laut" }, note = "the loud scene" },
+    { click = 'role=button[name="Laut"]', note = "the loud scene" },
     {
       wait = "document.getElementById('notice').textContent.includes('scene Laut')",
       note = "the scene is confirmed",

@@ -39,12 +39,12 @@ return {
       expect = "document.querySelector('[aria-label=\"LIM of A1\"]').getAttribute('aria-pressed') === 'true'",
       note = "the limiter of A1 is on",
     },
-    { click = { role = "button", name = "LIM of A1" }, note = "switch it off" },
+    { click = 'role=button[name="LIM of A1"]', note = "switch it off" },
     {
       wait = "document.querySelector('[aria-label=\"LIM of A1\"]').getAttribute('aria-pressed') === 'false'",
       note = "it is off",
     },
-    { click = { role = "button", name = "LIM of A1" }, note = "and on again" },
+    { click = 'role=button[name="LIM of A1"]', note = "and on again" },
     {
       wait = "document.querySelector('[aria-label=\"LIM of A1\"]').getAttribute('aria-pressed') === 'true'",
     },
