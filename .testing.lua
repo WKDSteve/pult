@@ -14,6 +14,9 @@
 local windows = package.config:sub(1, 1) == "\\"
 local pnpm = windows and "pnpm.cmd" or "pnpm"
 local exe = windows and ".exe" or ""
+-- the target the run builds into (CARGO_TARGET_DIR, else target/): a worktree of `ci commit` builds into the one of
+-- the main checkout, so the programs of the sheets are there, not under the tree
+local target = os.getenv("CARGO_TARGET_DIR") or "target"
 
 return {
   ci = {
@@ -21,9 +24,11 @@ return {
     profiles = {
       quick = { "fmt", "tools-test", "control-chars", "color-literals", "process-starts" },
       full = { "quick", "clippy", "test" },
-      browser = { "page-install", "page-build", "page-check" },
+      browser = { "page-install", "page-build", "page-check", "sheets" },
     },
     steps = {
+      -- the test sheets of the browser engine, as the job page runs them: desktop sheets (a window) stay out
+      sheets = { preset = "sheets", args = { "--all", "--engine", "browser", "--strict" } },
       fmt = { run = { "cargo", "fmt", "--all", "--check" } },
       ["tools-test"] = { run = { "python", "-m", "unittest", "discover", "tools" }, timeout = "5m" },
       ["control-chars"] = { run = { "python", "tools/check-control-chars.py" }, timeout = "2m" },
@@ -58,7 +63,7 @@ return {
           "node",
           "tools/page-check.mjs",
           "tools/page-check/node_modules",
-          (os.getenv("CARGO_TARGET_DIR") or "target") .. "/debug/examples/demo-hub" .. exe,
+          target .. "/debug/examples/demo-hub" .. exe,
         },
         timeout = "10m",
       },
@@ -71,7 +76,7 @@ return {
       -- The hub with a demo mixer: no audio device, nothing of the user's settings (a folder of the run).
       ["demo-hub"] = {
         build = { "cargo", "build", "-p", "pult-hub", "--example", "demo-hub", "--locked" },
-        run = { "target/debug/examples/demo-hub.exe" },
+        run = { target .. "/debug/examples/demo-hub" .. exe },
         env = { PULT_PORT = "0", PULT_CONFIG_DIR = "${temp}" },
         ready = { stdout = "^http", as = "link" },
       },
@@ -79,10 +84,10 @@ return {
       -- so with a pult already running this start hands over and ends.
       ["demo-window"] = {
         build = { "cargo", "build", "-p", "pult-app", "--locked" },
-        run = { "target/debug/pult-app.exe", "--demo" },
+        run = { target .. "/debug/pult-app" .. exe, "--demo" },
         -- `testing check-start`: the same program asked without a window (appkit-check-start/1: settings, the profile
         -- opened last), with this env, so its settings are the run's. No render is proven; the sheet is the real start.
-        check_start = { exe = "target/debug/pult-app.exe", args = { "--check-start" } },
+        check_start = { exe = target .. "/debug/pult-app" .. exe, args = { "--check-start" } },
         env = { APPDATA = "${temp}" },
         window = "pult",
         ended_early = "a pult is running already on this desktop: close it to run this sheet",
