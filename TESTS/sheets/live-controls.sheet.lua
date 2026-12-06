@@ -32,8 +32,9 @@ return {
       note = "the desk confirms the new gain",
     },
     {
-      expect = "document.querySelector('[aria-label^=\"Gain of CABLE\"]').value === '1'",
-      note = "and the fader stays where the state says",
+      wait = "document.querySelector('[aria-label^=\"Gain of CABLE\"]').value === '1'",
+      timeout = 5000,
+      note = "and the fader follows the state that comes back after the answer",
     },
     { click = 'role=button[name="Mute CABLE Output (VB-Audio Virtual Cable)"]', note = "mute CABLE" },
     {
