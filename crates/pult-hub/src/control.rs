@@ -68,12 +68,15 @@ impl Control {
                             let _ = started_tx.send(Ok(running.addr().port()));
                             // A sender that is gone stops the hub as well.
                             let _ = stop_rx.await;
-                            registry::remove_record(&dir);
-                            registry::remove_secret(&dir);
-                            // The session of the command line dies with the hub.
-                            let session = crate::client::session_dir(&dir);
-                            registry::remove_secret(&session);
-                            let _ = std::fs::remove_dir(&session);
+                            // Only this hub's files: a next hub that came up while this one
+                            // ends has written its own by then (appkit `registry::remove_own`).
+                            if registry::remove_own(&dir, running.instance()) {
+                                // The session of the command line dies with the hub; one that a
+                                // next hub's command line holds stays.
+                                let session = crate::client::session_dir(&dir);
+                                registry::remove_secret(&session);
+                                let _ = std::fs::remove_dir(&session);
+                            }
                             running.shutdown().await;
                         }
                         Err(why) => {
@@ -260,6 +263,35 @@ mod tests {
         drop(control);
         assert!(!folder.has("hub.json"));
         assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    }
+
+    /// A hub that ends takes away only its own `hub.json` and `control.secret`: a next hub that
+    /// came up while it ended has written its own by then, and before, the ending hub removed
+    /// them and the next one ran on unnamed.
+    #[test]
+    fn a_hub_that_ends_leaves_the_files_of_a_next_hub() {
+        let folder = Folder::new("handover");
+        let (control, _pump) = Control::start_with(folder.env("0")).expect("the hub starts");
+        let mut next = record_in(&folder.0);
+        next.instance = "5ucce55or0".repeat(3);
+        registry::write_record(&folder.0, &next).expect("the next hub's record");
+        registry::write_secret(&folder.0, "5ecre7").expect("the next hub's secret");
+        let session = crate::client::session_dir(&folder.0);
+        registry::write_secret(&session, "next-session").expect("the next hub's session");
+        drop(control);
+        assert_eq!(record_in(&folder.0).instance, next.instance);
+        assert_eq!(
+            registry::read_secret(&folder.0)
+                .expect("readable")
+                .as_deref(),
+            Some("5ecre7")
+        );
+        assert_eq!(
+            registry::read_secret(&session)
+                .expect("readable")
+                .as_deref(),
+            Some("next-session")
+        );
     }
 
     #[test]
