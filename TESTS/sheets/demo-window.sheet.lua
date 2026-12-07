@@ -40,6 +40,11 @@ return {
     { shot = "options" },
     { click = "Close", note = "the options go away again" },
     { wait = { name = "Save profile" }, note = "back at the desk" },
+    -- A menu is a button whose items are buttons of their own while it is open (measured 2026-12-07).
+    { click = "Scene", note = "the scene menu" },
+    { wait = { name = "Abend" }, note = "its scenes are there" },
+    { click = "Abend", note = "a scene" },
+    { wait = { contains = "scene Abend" }, note = "the event says it" },
   },
   judge = { "the mute of Spotify.exe is red and its fader stands visibly lower, in the picture desk" },
 }
