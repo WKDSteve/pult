@@ -92,6 +92,17 @@ return {
         window = "pult",
         ended_early = "a pult is running already on this desktop: close it to run this sheet",
       },
+      -- The window over a real route (TESTS/sheets/control-route.toml: the silent output "Voicemeeter In 5"), its
+      -- settings and its hub in a folder of the run. Unlike the demo it has the control interface: `control` is the
+      -- folder of its hub.json and control.secret, which the `control` steps of a sheet read (testing.nvim).
+      ["route-window"] = {
+        build = { "cargo", "build", "-p", "pult-app", "--locked" },
+        run = { target .. "/debug/pult-app" .. exe, "TESTS/sheets/control-route.toml" },
+        env = { APPDATA = "${temp}", PULT_CONFIG_DIR = "${temp}" },
+        window = "pult",
+        control = "${temp}",
+        ended_early = "a pult is running already on this desktop: close it to run this sheet",
+      },
     },
   },
 }

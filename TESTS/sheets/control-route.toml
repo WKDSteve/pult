@@ -1,0 +1,11 @@
+# The route of the sheet control-route.sheet.lua: one bus on the silent output "Voicemeeter In 5" and the virtual cable
+# as its input, so nothing is heard. A machine without these devices cannot run that sheet (it has no feature).
+latency_ms = 40
+
+[[bus]]
+name = "A1"
+device = "Voicemeeter In 5"
+
+[[input]]
+device = "CABLE Output"
+buses = ["A1"]
