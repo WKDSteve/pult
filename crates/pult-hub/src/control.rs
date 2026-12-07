@@ -64,13 +64,18 @@ impl Control {
                 };
                 runtime.block_on(async move {
                     match Box::pin(serve(&env, hub_link)).await {
-                        Ok((running, dir)) => {
+                        Ok((running, dir, secret)) => {
                             let _ = started_tx.send(Ok(running.addr().port()));
                             // A sender that is gone stops the hub as well.
                             let _ = stop_rx.await;
                             // Only this hub's files: a next hub that came up while this one
-                            // ends has written its own by then (appkit `registry::remove_own`).
-                            if registry::remove_own(&dir, running.instance()) {
+                            // ends has written its own by then, its secret maybe before its
+                            // record (appkit `registry::remove_own_with_secret`).
+                            if registry::remove_own_with_secret(
+                                &dir,
+                                running.instance(),
+                                Some(&secret),
+                            ) {
                                 // The session of the command line dies with the hub; one that a
                                 // next hub's command line holds stays.
                                 let session = crate::client::session_dir(&dir);
@@ -137,7 +142,7 @@ fn wanted_port(env: &Env) -> Result<u16, String> {
 async fn serve(
     env: &Env,
     hub_link: Arc<crate::Link>,
-) -> Result<(RunningServer, std::path::PathBuf), String> {
+) -> Result<(RunningServer, std::path::PathBuf, String), String> {
     let dir = appkit_hub::instance::config_folder(env, &IDENTITY)?;
     let want = wanted_port(env)?;
     if let Some(other) = Box::pin(appkit_hub::instance::running_hub(&dir, &IDENTITY)).await {
@@ -190,7 +195,7 @@ async fn serve(
         running.shutdown().await;
         return Err(e.to_string());
     }
-    Ok((running, dir))
+    Ok((running, dir, control.to_hex()))
 }
 
 #[cfg(test)]
@@ -291,6 +296,24 @@ mod tests {
                 .expect("readable")
                 .as_deref(),
             Some("next-session")
+        );
+    }
+
+    /// A next hub writes its `control.secret` before its `hub.json`. When the ending hub cleans up
+    /// in between, `hub.json` still names the ending hub: its record goes, but the next hub's
+    /// secret stays. Before, the ending hub removed whatever secret was there.
+    #[test]
+    fn a_hub_that_ends_leaves_a_secret_that_a_next_hub_wrote_before_its_record() {
+        let folder = Folder::new("secret-first");
+        let (control, _pump) = Control::start_with(folder.env("0")).expect("the hub starts");
+        registry::write_secret(&folder.0, "5ecre7").expect("the next hub's secret");
+        drop(control);
+        assert!(!folder.has("hub.json"));
+        assert_eq!(
+            registry::read_secret(&folder.0)
+                .expect("readable")
+                .as_deref(),
+            Some("5ecre7")
         );
     }
 
