@@ -1,0 +1,9 @@
+[
+  {
+    "crate": "pin-project-lite",
+    "version": "0.2.19",
+    "advisory": "yanked",
+    "reason": "0.2.17 and 0.2.18 are yanked (cargo audit of the hygiene job: yanked); 0.2.19 is the only valid version, no older one is left",
+    "until": "2026-12-09"
+  }
+]
