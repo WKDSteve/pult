@@ -267,6 +267,7 @@ mod tests {
         );
         drop(control);
         assert!(!folder.has("hub.json"));
+        assert!(!folder.has("control.secret"), "the hub's own secret stays");
         assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
     }
 
