@@ -242,13 +242,13 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
         with:
           repository: WKDSteve/testing.nvim
-          ref: d9d2d35f06b15c55774fcc4ea9d0d889a2fdb4bf
+          ref: a38e4df13f71ad5500e2d6a48dfa366d03f1594e
           path: .deps/testing.nvim
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
         with:
           repository: WKDSteve/lib.nvim
-          ref: 2baab0efd90c86505412bd6f3f188b72e37ec6b9
+          ref: 5c1a71469b12cd0e76e3f13e92475a85b98def16
           path: .deps/lib.nvim
           persist-credentials: false
       - run: nvim -n -i NONE --headless -u NONE -l .deps/testing.nvim/scripts/testing.lua sheets run --all --root . --engine browser --strict
