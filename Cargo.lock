@@ -244,7 +244,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 [[package]]
 name = "appkit-check-start"
 version = "0.0.0"
-source = "git+https://github.com/WKDSteve/appkit?tag=v0.100.0#a70122546e91554d4308f435034456ea71721cb0"
+source = "git+https://github.com/WKDSteve/appkit?tag=v0.102.0#bea74be4b1fd1a50f38b96e6adc84dbc0a44a5a2"
 dependencies = [
  "serde",
  "serde_json",
@@ -254,7 +254,7 @@ dependencies = [
 [[package]]
 name = "appkit-core"
 version = "0.0.0"
-source = "git+https://github.com/WKDSteve/appkit?tag=v0.100.0#a70122546e91554d4308f435034456ea71721cb0"
+source = "git+https://github.com/WKDSteve/appkit?tag=v0.102.0#bea74be4b1fd1a50f38b96e6adc84dbc0a44a5a2"
 dependencies = [
  "appkit-check-start",
  "getrandom 0.4.3",
@@ -268,7 +268,7 @@ dependencies = [
 [[package]]
 name = "appkit-hub"
 version = "0.0.0"
-source = "git+https://github.com/WKDSteve/appkit?tag=v0.100.0#a70122546e91554d4308f435034456ea71721cb0"
+source = "git+https://github.com/WKDSteve/appkit?tag=v0.102.0#bea74be4b1fd1a50f38b96e6adc84dbc0a44a5a2"
 dependencies = [
  "aes-gcm",
  "appkit-core",
@@ -291,7 +291,7 @@ dependencies = [
 [[package]]
 name = "appkit-scratch"
 version = "0.0.0"
-source = "git+https://github.com/WKDSteve/appkit?tag=v0.100.0#a70122546e91554d4308f435034456ea71721cb0"
+source = "git+https://github.com/WKDSteve/appkit?tag=v0.102.0#bea74be4b1fd1a50f38b96e6adc84dbc0a44a5a2"
 dependencies = [
  "tempfile",
 ]
@@ -299,7 +299,7 @@ dependencies = [
 [[package]]
 name = "appkit-testkit"
 version = "0.0.0"
-source = "git+https://github.com/WKDSteve/appkit?tag=v0.100.0#a70122546e91554d4308f435034456ea71721cb0"
+source = "git+https://github.com/WKDSteve/appkit?tag=v0.102.0#bea74be4b1fd1a50f38b96e6adc84dbc0a44a5a2"
 dependencies = [
  "appkit-core",
  "appkit-hub",
@@ -315,7 +315,7 @@ dependencies = [
 [[package]]
 name = "appkit-uninstall"
 version = "0.0.0"
-source = "git+https://github.com/WKDSteve/appkit?tag=v0.100.0#a70122546e91554d4308f435034456ea71721cb0"
+source = "git+https://github.com/WKDSteve/appkit?tag=v0.102.0#bea74be4b1fd1a50f38b96e6adc84dbc0a44a5a2"
 
 [[package]]
 name = "arboard"
