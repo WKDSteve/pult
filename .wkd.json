@@ -1,0 +1,11 @@
+{
+  "$schema": "https://wkdsteve.github.io/wkd/schema/wkd-profile.v1.json",
+  "version": 1,
+  "diagrams": [
+    {
+      "file": "docs/diagrams/signal-path.mmd",
+      "title": "How the sound goes through pult",
+      "alt": "The sound of a device or of one program passes its input stage once (strip, gate, compressor, EQ) and then goes into one ring per bus. Each bus reads its rings through a resampler that follows the clock of its own output, mixes them with gain, pan and sends, runs EQ, compressor, fader and limiter, and plays on its device."
+    }
+  ]
+}

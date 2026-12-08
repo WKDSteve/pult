@@ -1,0 +1,10 @@
+%% How the sound goes through pult: one input stage, one ring per bus, each bus on its own clock.
+flowchart TD
+    device[device] --> stage[input stage]
+    program[program] --> stage
+    stage --> ringA[ring bus A]
+    stage --> ringB[ring bus B]
+    ringA --> mixA[mix bus A]
+    ringB --> mixB[mix bus B]
+    mixA --> outA[output A]
+    mixB --> outB[output B]
