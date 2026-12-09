@@ -1,6 +1,14 @@
 {
   "$schema": "https://wkdsteve.github.io/wkd/schema/wkd-profile.v1.json",
   "version": 1,
+  "order": ["shots", "tiles", "install", "diagrams"],
+  "docs": {
+    "exclude": ["PROCESSES.md"],
+    "first": ["USAGE.md"]
+  },
+  "commits": {
+    "limit": 5
+  },
   "diagrams": [
     {
       "file": "docs/diagrams/signal-path.mmd",
