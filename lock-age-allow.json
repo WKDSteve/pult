@@ -12,5 +12,26 @@
     "advisory": "RUSTSEC-2026-0650",
     "reason": "fixes RUSTSEC-2026-0649 and RUSTSEC-2026-0650 (cargo audit, cargo deny); 1.0.157 is the first fixed version, published 2026-12-07",
     "until": "2026-12-14"
+  },
+  {
+    "crate": "serde",
+    "version": "1.0.230",
+    "advisory": "yanked",
+    "reason": "serde, serde_core and serde_derive 1.0.229 are yanked (cargo audit of the hygiene job: yanked); 1.0.230 is the only valid version pult-core (serde ^1.0.229) accepts, published 2026-12-08",
+    "until": "2026-12-15"
+  },
+  {
+    "crate": "serde_core",
+    "version": "1.0.230",
+    "advisory": "yanked",
+    "reason": "serde, serde_core and serde_derive 1.0.229 are yanked (cargo audit of the hygiene job: yanked); 1.0.230 is the only valid version pult-core (serde ^1.0.229) accepts, published 2026-12-08",
+    "until": "2026-12-15"
+  },
+  {
+    "crate": "serde_derive",
+    "version": "1.0.230",
+    "advisory": "yanked",
+    "reason": "serde, serde_core and serde_derive 1.0.229 are yanked (cargo audit of the hygiene job: yanked); 1.0.230 is the only valid version pult-core (serde ^1.0.229) accepts, published 2026-12-08",
+    "until": "2026-12-15"
   }
 ]
