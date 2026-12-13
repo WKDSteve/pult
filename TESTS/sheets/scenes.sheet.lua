@@ -2,7 +2,7 @@
 -- The demo's scenes: Abend pulls CABLE to -12 dB and opens the microphone, Laut sets CABLE to 0 dB and mutes it.
 --   testing sheets step scenes --headed
 -- That a scene change crossfades without a click is a question for the ear (handtest-listen.sheet.lua) and is
--- machine-checked offline in pult-engine/tests/clicks.rs.
+-- machine-checked offline in pult-engine/tests/it/clicks.rs.
 return {
   id = "pult.scenes",
   feature = "pult.scenes",

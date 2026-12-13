@@ -6,7 +6,7 @@ return {
   task = "pult/handtest-hoeren-und-echtes-fenster",
   engine = "manual",
   steps = {
-    -- Machine-checked (pult-engine/tests/clicks.rs, offline render with a click detector, in CI): ramps,
+    -- Machine-checked (pult-engine/tests/it/clicks.rs, offline render with a click detector, in CI): ramps,
     -- scene changes, mutes, the matrix, the equalizer's switch, the limiter's lookahead and switch. The same
     -- sequence runs over real devices with tools/click-run.py (a tone through a running pult, recorded where
     -- it comes out, by hand, not in CI). What is left here is real music and an ear.

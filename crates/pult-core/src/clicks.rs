@@ -24,7 +24,7 @@ use std::collections::VecDeque;
 use std::f32::consts::PI;
 
 /// How far a step may go beyond what the tone can do at its level, as a factor of that bound.
-/// The click test's clean render of every change pult makes stays below 1.5 (`tests/clicks.rs`
+/// The click test's clean render of every change pult makes stays below 1.5 (`tests/it/clicks.rs`
 /// in pult-engine says what it reached).
 pub const MARGIN: f32 = 2.0;
 

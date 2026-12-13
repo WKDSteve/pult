@@ -11,7 +11,7 @@
 //! excused; only the time a device is away is (its loss is no change of pult's), and what
 //! follows its return is checked like the rest.
 
-mod sequence;
+use crate::sequence;
 
 use pult_core::Clicks;
 use pult_core::clicks::MARGIN;

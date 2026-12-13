@@ -29,6 +29,11 @@ cargo deny check
 cargo audit --deny warnings   # the ignored advisories are in ci.yml
 ```
 
+The integration tests of pult-engine are **one** program: a new test file goes to `crates/pult-engine/tests/it/` and
+as `mod <name>;` into `tests/it/main.rs` (one module: `cargo test -p pult-engine --test it <module>::`), never directly
+into `tests/` (each file there is a program of its own, and cargo runs them one after the other). Only
+`clicks_sabotage.rs` stays apart: it switches the smoothing off for its whole process.
+
 The page: `pnpm --dir tools/page-check install --frozen-lockfile`, `cargo build -p pult-hub --example demo-hub --locked`,
 `node tools/page-check.mjs tools/page-check/node_modules target/debug/examples/demo-hub.exe` (Chrome, axe light and
 dark). Test sheets: `TESTS/sheets`, started through `.testing.lua` (testing.nvim).

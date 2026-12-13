@@ -1,7 +1,7 @@
 //! A route without devices: the same rings, mixers and controls as [`crate::start`] builds, fed
 //! and drained by the caller instead of by audio callbacks. Profiles, scenes and commands work on
 //! it through [`Offline::running`] exactly as on a route that plays, so what the buses put out can
-//! be checked sample by sample (the click test of `tests/clicks.rs` does). Inputs may run at
+//! be checked sample by sample (the click test of `tests/it/clicks.rs` does). Inputs may run at
 //! other rates than the buses ([`Offline::with_rates`]) and deliver any number of frames per
 //! callback (a clock that drifts, an input that runs dry), and a bus can lose its device for a
 //! while ([`Offline::suspend`], [`Offline::resume`]).
