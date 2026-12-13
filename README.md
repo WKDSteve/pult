@@ -97,6 +97,8 @@ Welche Geräte ein Messlauf benutzen darf: Automatische Sitzungen (KI-Agenten, S
 
 Die Toolchain gibt `rust-toolchain.toml` vor, die CI läuft auf gehosteten Runnern von GitHub (Windows, Linux, macOS nebeneinander, `.github/workflows/ci.yml`); Release und Rolling-Build bauen auf dem eigenen Windows-Runner. `scripts\test-release.ps1` prüft Zip, Installation und Deinstallation ohne Build und ohne echte Installation.
 
+Debug- und Test-Builds tragen nur Zeilentabellen (`[profile.dev] debug = "line-tables-only"`): Backtraces behalten Datei und Zeile, im Debugger fehlen aber die lokalen Variablen. Dafür einmal mit `CARGO_PROFILE_DEV_DEBUG=full` bauen.
+
 ## Installieren
 
 Alles für den eigenen Benutzer, ohne Setup und ohne Adminrechte: Programme und Skripte nach `%LOCALAPPDATA%\pult\bin`, ein Startmenü-Eintrag „pult“ für das Fenster und ein Eintrag in *Einstellungen > Apps*. Profile und `%APPDATA%\pult` bleiben unberührt. Ein laufendes pult spielt beim Update mit dem alten Programm weiter, bis es geschlossen wird. Nichts ist signiert; nur für private Rechner, nicht für einen verwalteten Arbeitsrechner.
