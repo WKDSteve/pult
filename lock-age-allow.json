@@ -1,12 +1,5 @@
 [
   {
-    "crate": "serde_json",
-    "version": "1.0.157",
-    "advisory": "RUSTSEC-2026-0650",
-    "reason": "fixes RUSTSEC-2026-0649 and RUSTSEC-2026-0650 (cargo audit, cargo deny); 1.0.157 is the first fixed version, published 2026-12-07",
-    "until": "2026-12-14"
-  },
-  {
     "crate": "serde",
     "version": "1.0.230",
     "advisory": "yanked",
