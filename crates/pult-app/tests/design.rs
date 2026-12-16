@@ -11,6 +11,8 @@
 //! `.testing.lua` sets off Windows). The hosted Linux CI renders through lavapipe and has no d3d12.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use eframe::egui::{Rect, pos2, vec2};
@@ -249,8 +251,53 @@ fn first_events() -> Vec<EventView> {
     ]
 }
 
+/// How many renders are running (see [`one_render_at_a_time`]).
+static RENDERING: AtomicUsize = AtomicUsize::new(0);
+/// The most that ran together.
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+static GATE: Mutex<()> = Mutex::new(());
+
+/// Held by a test from building its `Harness` to its last snapshot. Every `Harness` brings up its own wgpu
+/// device (WARP on Windows, whose `dxilconv.dll` translates the shaders); under load several at once crashed in
+/// it once and ran into `egui_kittest`'s 10 s wait another time, so one device works at a time. The tests of
+/// the other test programs run one after the other anyway (cargo starts one test binary at a time).
+fn one_render_at_a_time() -> impl Drop {
+    struct Turn(#[allow(dead_code)] MutexGuard<'static, ()>);
+    impl Drop for Turn {
+        fn drop(&mut self) {
+            RENDERING.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    // A test that failed while holding the gate poisons it; the next one still has the gate to itself.
+    let gate = GATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let now = RENDERING.fetch_add(1, Ordering::SeqCst) + 1;
+    PEAK.fetch_max(now, Ordering::SeqCst);
+    Turn(gate)
+}
+
+/// Four threads ask for the gate and hold it a moment each: never two inside together. Without the `Mutex`
+/// in [`one_render_at_a_time`] the peak is 4.
+#[test]
+fn renders_one_at_a_time() {
+    let threads: Vec<_> = (0..4)
+        .map(|_| {
+            std::thread::spawn(|| {
+                let _turn = one_render_at_a_time();
+                std::thread::sleep(Duration::from_millis(60));
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().expect("thread");
+    }
+    assert_eq!(PEAK.load(Ordering::SeqCst), 1, "two renders ran together");
+}
+
 #[test]
 fn channel_strip() {
+    let _turn = one_render_at_a_time();
     let mut meters = Meters::default();
     let mut frame = 0_u32;
     let mut harness = Harness::builder()
@@ -291,6 +338,7 @@ fn channel_strip() {
 
 /// The whole window on `tab`, with one refused action in the log.
 fn console_shot(tab: Tab, name: &str) {
+    let _turn = one_render_at_a_time();
     let mut state = ConsoleState::default();
     state.tab = tab;
     let mut frame = 0_u32;
@@ -361,6 +409,7 @@ fn events_view() {
     ignore = "the pictures are of Windows: its fonts, its renderer"
 )]
 fn equalizer_inputs() {
+    let _turn = one_render_at_a_time();
     let mut view = showcase(0.0);
     view.buses.truncate(1);
     view.inputs.truncate(2);
@@ -407,6 +456,7 @@ fn equalizer_inputs() {
 
 #[test]
 fn start_screen() {
+    let _turn = one_render_at_a_time();
     let mut harness = Harness::builder()
         .with_size(vec2(1280.0, 760.0))
         .with_pixels_per_point(1.5)
@@ -433,6 +483,7 @@ fn start_screen() {
     ignore = "the pictures are of Windows: its fonts, its renderer"
 )]
 fn options_dialog() {
+    let _turn = one_render_at_a_time();
     let mut harness = Harness::builder()
         .with_size(vec2(1280.0, 760.0))
         .with_pixels_per_point(1.5)
@@ -455,6 +506,7 @@ fn options_dialog() {
 
 #[test]
 fn tray_hint() {
+    let _turn = one_render_at_a_time();
     let mut harness = Harness::builder()
         .with_size(vec2(1280.0, 760.0))
         .with_pixels_per_point(1.5)
