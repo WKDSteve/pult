@@ -97,6 +97,8 @@ Welche Geräte ein Messlauf benutzen darf: Automatische Sitzungen (KI-Agenten, S
 
 Die Toolchain gibt `rust-toolchain.toml` vor, die CI läuft auf gehosteten Runnern von GitHub (Windows, Linux, macOS nebeneinander, `.github/workflows/ci.yml`); Release und Rolling-Build bauen auf dem eigenen Windows-Runner. `scripts\test-release.ps1` prüft Zip, Installation und Deinstallation ohne Build und ohne echte Installation.
 
+Die Bilder-Tests (`crates/pult-app/tests/design.rs`) rendern über wgpu. Unter WSL wählt Mesa dafür seinen d3d12-Treiber (die GPU von Windows), und der Testprozess stürzt dann in etwa der Hälfte der Läufe beim Abbau mit `SIGSEGV` ab, nachdem die Bilder schon gestimmt haben (gemessen mit Mesa 26.3.1, 12 von 20 Läufen). Mit Mesas Software-Renderer läuft er stabil (30 von 30): unter WSL und Linux deshalb `GALLIUM_DRIVER=llvmpipe cargo test --workspace`; `testing ci` setzt das außerhalb von Windows selbst (`.testing.lua`). Die gehostete Linux-CI rendert über lavapipe und braucht es nicht.
+
 Debug- und Test-Builds tragen nur Zeilentabellen (`[profile.dev] debug = "line-tables-only"`): Backtraces behalten Datei und Zeile, im Debugger fehlen aber die lokalen Variablen. Dafür einmal mit `CARGO_PROFILE_DEV_DEBUG=full` bauen.
 
 ## Installieren

@@ -4,6 +4,11 @@
 //!
 //! The images show a fuller desk than `FakeDesk` (seven inputs, three buses, solo, mute, a
 //! missing device), built here as a `MixerView` with meters that depend only on the time.
+//!
+//! Under WSL, Mesa picks its d3d12 driver (the GPU of the host) for wgpu's GL backend, and the
+//! process then dies with SIGSEGV in about half of the runs while it tears down, after the images
+//! matched. Mesa's software renderer does not: `GALLIUM_DRIVER=llvmpipe cargo test` (what
+//! `.testing.lua` sets off Windows). The hosted Linux CI renders through lavapipe and has no d3d12.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -245,10 +250,6 @@ fn first_events() -> Vec<EventView> {
 }
 
 #[test]
-#[cfg_attr(
-    not(windows),
-    ignore = "wgpu in WSL (Mesa) dies with SIGSEGV: tasks-vault pult/design-test-crashes-with-sigsegv-in-wsl-mesa-egl"
-)]
 fn channel_strip() {
     let mut meters = Meters::default();
     let mut frame = 0_u32;
@@ -405,10 +406,6 @@ fn equalizer_inputs() {
 }
 
 #[test]
-#[cfg_attr(
-    not(windows),
-    ignore = "wgpu in WSL (Mesa) dies with SIGSEGV: tasks-vault pult/design-test-crashes-with-sigsegv-in-wsl-mesa-egl"
-)]
 fn start_screen() {
     let mut harness = Harness::builder()
         .with_size(vec2(1280.0, 760.0))
@@ -457,10 +454,6 @@ fn options_dialog() {
 }
 
 #[test]
-#[cfg_attr(
-    not(windows),
-    ignore = "wgpu in WSL (Mesa) dies with SIGSEGV: tasks-vault pult/design-test-crashes-with-sigsegv-in-wsl-mesa-egl"
-)]
 fn tray_hint() {
     let mut harness = Harness::builder()
         .with_size(vec2(1280.0, 760.0))

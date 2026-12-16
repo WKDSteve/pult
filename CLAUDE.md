@@ -34,6 +34,10 @@ as `mod <name>;` into `tests/it/main.rs` (one module: `cargo test -p pult-engine
 into `tests/` (each file there is a program of its own, and cargo runs them one after the other). Only
 `clicks_sabotage.rs` stays apart: it switches the smoothing off for its whole process.
 
+Under WSL run the tests with `GALLIUM_DRIVER=llvmpipe` (`.testing.lua` sets it off Windows): otherwise Mesa picks its
+d3d12 driver for wgpu and `tests/design.rs` dies with SIGSEGV while tearing down in about half of the runs (README,
+"Bauen und prüfen"). Do not put the `ignore` back for that.
+
 The page: `pnpm --dir tools/page-check install --frozen-lockfile`, `cargo build -p pult-hub --example demo-hub --locked`,
 `node tools/page-check.mjs tools/page-check/node_modules target/debug/examples/demo-hub.exe` (Chrome, axe light and
 dark). Test sheets: `TESTS/sheets`, started through `.testing.lua` (testing.nvim).

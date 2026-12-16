@@ -48,7 +48,14 @@ return {
         run = { "cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings" },
         timeout = "40m",
       },
-      test = { run = { "cargo", "test", "--workspace", "--locked" }, timeout = "40m" },
+      -- Off Windows the snapshots of tests/design.rs render through Mesa's software renderer: under WSL Mesa picks its
+      -- d3d12 driver for wgpu's GL backend, and the test process dies with SIGSEGV in about half of the runs while it
+      -- tears down (README, "Bauen und prüfen"). llvmpipe held 30 runs out of 30.
+      test = {
+        run = { "cargo", "test", "--workspace", "--locked" },
+        env = (not windows) and { GALLIUM_DRIVER = "llvmpipe" } or nil,
+        timeout = "40m",
+      },
       ["page-install"] = {
         run = { pnpm, "--dir", "tools/page-check", "install", "--frozen-lockfile", "--prefer-offline" },
         timeout = "10m",
