@@ -42,6 +42,13 @@ The page: `pnpm --dir tools/page-check install --frozen-lockfile`, `cargo build 
 `node tools/page-check.mjs tools/page-check/node_modules target/debug/examples/demo-hub.exe` (Chrome, axe light and
 dark). Test sheets: `TESTS/sheets`, started through `.testing.lua` (testing.nvim).
 
+Check cadence with `testing ci commit` (`.testing.lua`): the default profile `full` (quick, clippy, Rust tests) contains
+**neither the page check nor the sheets**; the hosted CI runs both. Before a push that changes the page (`page/`,
+`tools/page-check`) or the sheets (`TESTS/sheets`), also run `testing ci commit HEAD --base=@{upstream}
+--profile=browser` (in a worktree without upstream `--base=origin/main`): `page-install`, `page-build`, `page-check`
+and the sheets of the `browser` engine with `--strict` (step `sheets`, as the CI runs `sheets run --all --strict`). A
+CLEAN of `full` alone is not enough.
+
 ## Web platform
 - Browser Support: Baseline Newly available (`.mwgrc`; no `browserslist`, the page has no package.json and no build
   step). The hub listens on `127.0.0.1` only, so the page opens in the local desktop browser (`pult open`), an
