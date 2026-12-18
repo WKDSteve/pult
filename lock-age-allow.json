@@ -1,9 +1,1 @@
-[
-  {
-    "crate": "ecdsa",
-    "version": "0.17.1",
-    "advisory": "yanked",
-    "reason": "ecdsa 0.17.0 (via p256 of appkit-hub) is yanked (cargo audit of the hygiene job: yanked); 0.17.1 is the only valid one, published 2026-12-09",
-    "until": "2026-12-17"
-  }
-]
+[]
