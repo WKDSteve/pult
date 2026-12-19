@@ -232,6 +232,8 @@ jobs:
       - run: rustup show active-toolchain || rustup toolchain install
       - run: node --version && pnpm --version
       - run: pnpm --dir tools/page-check install --frozen-lockfile
+      # Every CSS feature of the page against the target of .mwgrc (Biome's useBaseline, biome.jsonc): a gate.
+      - run: pnpm --dir tools/page-check lint:css
       - run: cargo build -p pult-hub --example demo-hub --locked
       - run: node tools/page-check.mjs tools/page-check/node_modules target/debug/examples/demo-hub.exe
       # action-setup-vim unpacks the Neovim zip with `unzip -q <file>`, which the Windows image no longer has

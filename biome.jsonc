@@ -1,0 +1,29 @@
+// Biome checks one thing here: that the CSS of the remote control page uses only features of the browser target,
+// Baseline "newly" available (`.mwgrc` of the repository; tools/page-check/lint/baseline.test.mjs keeps both the same).
+// Code inside `@supports` is not checked: that is the feature detection a newer feature needs. Formatting and every
+// other rule stay off.
+//
+//   pnpm --dir tools/page-check lint:css   (that test starts Biome from this folder, holds the target and probes the rule)
+{
+  "$schema": "./tools/page-check/node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": { "enabled": false },
+  "files": {
+    "includes": ["crates/pult-hub/ui/**/*.css"]
+  },
+  "formatter": { "enabled": false },
+  "assist": { "enabled": false },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "none",
+      "suspicious": {
+        "useBaseline": {
+          "level": "error",
+          "options": {
+            "available": "newly"
+          }
+        }
+      }
+    }
+  }
+}

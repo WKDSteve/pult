@@ -24,7 +24,7 @@ return {
     profiles = {
       quick = { "fmt", "tools-test", "control-chars", "color-literals", "process-starts" },
       full = { "quick", "clippy", "test" },
-      browser = { "page-install", "page-build", "page-check", "sheets" },
+      browser = { "page-install", "lint-css", "page-build", "page-check", "sheets" },
     },
     steps = {
       -- the test sheets of the browser engine, as the job page runs them: desktop sheets (a window) stay out
@@ -60,6 +60,8 @@ return {
         run = { pnpm, "--dir", "tools/page-check", "install", "--frozen-lockfile", "--prefer-offline" },
         timeout = "10m",
       },
+      -- every CSS feature of the page against the target of .mwgrc (Biome useBaseline)
+      ["lint-css"] = { run = { pnpm, "--dir", "tools/page-check", "lint:css" }, timeout = "5m" },
       ["page-build"] = {
         run = { "cargo", "build", "-p", "pult-hub", "--example", "demo-hub", "--locked" },
         timeout = "30m",

@@ -140,9 +140,11 @@ p {
   min-block-size: var(--target);
 }
 
-/* The fader in the colour of pult, not the browser's blue. */
-.strip input[type="range"] {
-  accent-color: var(--accent);
+/* The fader in the colour of pult, not the browser's blue. A browser without accent-color keeps its own colour. */
+@supports (accent-color: auto) {
+  .strip input[type="range"] {
+    accent-color: var(--accent);
+  }
 }
 
 /* Gate and compressor: their word, a short slider, their value. */

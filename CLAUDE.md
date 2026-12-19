@@ -40,7 +40,9 @@ d3d12 driver for wgpu and `tests/design.rs` dies with SIGSEGV while tearing down
 
 The page: `pnpm --dir tools/page-check install --frozen-lockfile`, `cargo build -p pult-hub --example demo-hub --locked`,
 `node tools/page-check.mjs tools/page-check/node_modules target/debug/examples/demo-hub.exe` (Chrome, axe light and
-dark). Test sheets: `TESTS/sheets`, started through `.testing.lua` (testing.nvim).
+dark). `pnpm --dir tools/page-check lint:css` (job `page`): every CSS feature of `crates/pult-hub/ui` against the
+target of `.mwgrc`, Biome's `useBaseline` (`biome.jsonc` at the root, exact devDependency in `tools/page-check`); a newer
+feature stands behind `@supports`, the code inside it is not checked. Test sheets: `TESTS/sheets`, started through `.testing.lua` (testing.nvim).
 
 Check cadence with `testing ci commit` (`.testing.lua`): the default profile `full` (quick, clippy, Rust tests) contains
 **neither the page check nor the sheets**; the hosted CI runs both. Before a push that changes the page (`page/`,

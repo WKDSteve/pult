@@ -3,9 +3,13 @@
   "version": "0.0.0",
   "private": true,
   "description": "What tools/page-check.mjs needs. pult itself has no Node dependency: nothing it builds or ships reads this folder.",
+  "scripts": {
+    "lint:css": "node --test lint/baseline.test.mjs"
+  },
   "packageManager": "pnpm@10.29.2",
   "devDependencies": {
     "@axe-core/playwright": "4.14.0",
+    "@biomejs/biome": "2.6.10",
     "@playwright/test": "1.64.1",
     "playwright-core": "1.64.1"
   }
