@@ -590,7 +590,7 @@ Route läuft, leuchten die gebundenen Tasten: Mute rot, Solo gelb, Matrix grün,
 ### In Neovim
 
 Mit `my.nvim` gibt es dieselben Wörter als `:My pult` (`:My pult scene abend`), mit Vervollständigung von Befehlen, Szenen,
-Eingängen und Bussen; einen Namen aus mehreren Wörtern vervollständigt es Wort für Wort. `pult` muss dafür im `PATH` liegen, oder `vim.g.pult_exe` nennt das Programm.
+Eingängen und Bussen; einen Namen aus mehreren Wörtern vervollständigt es Wort für Wort. `pult` muss dafür im `PATH` liegen (der Installer trägt es ein, `-NoPath` lässt es aus, siehe README), oder `vim.g.pult_exe` nennt das Programm.
 
 ## 9. Beim Anmelden starten
 

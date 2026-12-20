@@ -28,7 +28,8 @@ Install although the session is elevated (for a build machine).
 [CmdletBinding()]
 param(
     [switch] $BuildOnly,
-    [switch] $AllowElevated
+    [switch] $AllowElevated,
+    [switch] $NoPath
 )
 
 Set-StrictMode -Version Latest
@@ -83,7 +84,7 @@ try {
     $stage = Join-Path ([IO.Path]::GetTempPath()) ('pult-build-install-' + [Guid]::NewGuid().ToString('N'))
     try {
         & (Join-Path $PSScriptRoot 'package-release.ps1') -BuildDir $built -StageDir $stage -NoZip
-        & (Join-Path $PSScriptRoot 'install.ps1') -PayloadDir $stage -AllowElevated:$AllowElevated
+        & (Join-Path $PSScriptRoot 'install.ps1') -PayloadDir $stage -AllowElevated:$AllowElevated -NoPath:$NoPath
     }
     finally {
         if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }

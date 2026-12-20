@@ -10,7 +10,29 @@
 //!
 //! Here is only what is pult's own: [`PRODUCT`].
 
-pub use appkit_uninstall::{Product, run};
+use std::process::ExitCode;
+
+pub use appkit_uninstall::Product;
+use pult_hub::Env;
+use pult_hub::command_entry::{SystemPath, remove_after_uninstall};
+
+/// `--uninstall` for `product`: the kit's removal, then the command `pult` of the terminal (its starter, and with the
+/// last starter of the family the folder and its `PATH` entry) when the install is gone (APP-13). A removal the person
+/// declined or that was refused leaves `pult.exe` where it is, and then the starter stays too.
+pub fn run<I: IntoIterator<Item = String>>(product: &Product, args: I) -> ExitCode {
+    let program = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("pult.exe")));
+    let was_there = program.as_ref().is_some_and(|p| p.exists());
+    let code = appkit_uninstall::run(product, args);
+    if let Some(program) = program {
+        match remove_after_uninstall(&program, was_there, &Env::from_process(), &SystemPath) {
+            Ok(lines) => print!("{lines}"),
+            Err(why) => eprintln!("the command `pult` was not removed: {why}"),
+        }
+    }
+    code
+}
 
 /// pult: the window, the command line, and the start with Windows.
 pub const PRODUCT: Product = Product {

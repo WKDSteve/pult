@@ -3,7 +3,9 @@
 Remove pult for the current user on Windows, without administrator rights.
 
 .DESCRIPTION
-Takes away what scripts/install.ps1 made (also through build-install.ps1): the files of the install
+Takes away what scripts/install.ps1 made (also through build-install.ps1): the command "pult" of the
+terminal (its starter, and with the last starter of the family the folder's entry on the PATH of the
+user; "pult.exe command remove" does it), the files of the install
 folder (%LOCALAPPDATA%\pult\bin, or $env:PULT_INSTALL_DIR), the Start menu entry, the entry in
 Settings > Apps and the start with Windows when it starts this install. Only the files the installer
 puts there go; a folder that holds anything else stays.
@@ -181,6 +183,17 @@ if (Test-Path -LiteralPath $deskLink -PathType Leaf) {
         Invoke-Removal $deskLink
         $removed += 'the desktop shortcut'
     }
+}
+
+# 2c. The command "pult" of the terminal: its starter, and with the last starter of the family the folder and its
+# entry on the PATH of the user (pult.exe does it, as "pult command install" made it). A failure is said, not the end.
+$installedProgram = Join-Path $InstallDir 'pult.exe'
+if (Test-Path -LiteralPath $installedProgram -PathType Leaf) {
+    $ErrorActionPreference = 'Continue'
+    try { $commandOut = $null | & $installedProgram command remove 2>&1 | Out-String }
+    finally { $ErrorActionPreference = 'Stop' }
+    if ($LASTEXITCODE -ne 0) { Write-Output "the command 'pult' was not removed: $($commandOut.Trim())" }
+    elseif ($commandOut.Trim()) { $removed += 'the command pult of the terminal' }
 }
 
 # 3. The files install.ps1 puts there; a folder that holds anything else stays. The .new and .old files

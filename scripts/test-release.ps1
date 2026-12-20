@@ -157,7 +157,7 @@ function Test-Archive([string] $Path, [string] $Programs, [string] $Label, [stri
     $script:archiveDir = $dir
 }
 
-$envNames = 'PULT_INSTALL_DIR', 'PULT_START_MENU_DIR', 'PULT_REGISTRY_ROOT', 'PULT_DESKTOP_DIR'
+$envNames = 'PULT_INSTALL_DIR', 'PULT_START_MENU_DIR', 'PULT_REGISTRY_ROOT', 'PULT_DESKTOP_DIR', 'APPKIT_FAMILY_DIR'
 $savedEnv = @{}
 foreach ($name in $envNames) { $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name) }
 $keepRunning = $null
@@ -168,6 +168,12 @@ try {
     [Environment]::SetEnvironmentVariable('PULT_INSTALL_DIR', $install)
     [Environment]::SetEnvironmentVariable('PULT_START_MENU_DIR', $startMenu)
     [Environment]::SetEnvironmentVariable('PULT_REGISTRY_ROOT', $regRoot)
+    # The command "pult" of the terminal: its starter goes to a family folder of the test, and with that folder
+    # pult.exe never writes the PATH of the user (HKCU\Environment stays what it is, checked below).
+    $familyDir = Join-Path $tmp 'family'
+    [Environment]::SetEnvironmentVariable('APPKIT_FAMILY_DIR', $familyDir)
+    $userPathBefore = (Get-ItemProperty -LiteralPath 'HKCU:\Environment' -Name 'Path' -ErrorAction SilentlyContinue)
+    $userPathBefore = if ($userPathBefore) { [string]$userPathBefore.Path } else { '' }
 
     $standIns = Join-Path $tmp 'build'
     New-Item -ItemType Directory -Path $standIns | Out-Null
@@ -420,6 +426,9 @@ try {
         $real = Join-Path $tmp 'real payload'
         Copy-Item -LiteralPath $dir1 -Destination $real -Recurse
         Copy-Item -LiteralPath $AppExe -Destination (Join-Path $real 'pult-app.exe') -Force
+        # The command of the terminal needs the real pult.exe (the stand-in is cmd.exe, which the checks above run): beside the window program.
+        $cliExe = Join-Path (Split-Path -Parent $AppExe) 'pult.exe'
+        $haveCli = Test-Path -LiteralPath $cliExe -PathType Leaf
         $realInstaller = Join-Path $real 'install.ps1'
         $r = Invoke-Child $realInstaller ($places + '-DesktopShortcut')
         Write-Check ($r.Code -eq 0 -and (Get-Tree $install) -ceq $wanted) 'an install with the real window program'
@@ -471,6 +480,67 @@ try {
         Write-Check ($moved.Count -eq 1 -and $moved[0].Name -match '^pult-app-removed-[0-9]+\.exe$' -and $moved[0].Name -ne 'pult-app-removed-1.exe' -and (Get-Sha $moved[0].FullName) -eq (Get-Sha $AppExe)) 'the program moved itself to the temp folder (it cannot delete its own file) and took the one an earlier removal left'
         if ($moved.Count -ne 1) { Write-Output "  the temp folder holds: $(($moved | ForEach-Object { $_.Name }) -join ', ')" }
         Write-Check ($r.Text -match 'removed the Settings > Apps entry' -and $r.Text -match 'were not touched') 'and says what it removed and what stays'
+
+        # The command "pult" of the terminal (APP-13), with the real pult.exe. The starter is a .cmd that cmd reads in the
+        # code page of the console, so the program lies in a plain ASCII folder of the test (the folders above carry a
+        # non-ASCII letter on purpose). The family folder is the one of the test: pult.exe leaves the PATH of the user alone.
+        if (-not $haveCli) {
+            Write-Output 'skip the command of the terminal (no pult.exe beside the window program)'
+        }
+        else {
+            $cmdTmp = Join-Path ([IO.Path]::GetTempPath()) ("pult-cmd-test-$id")
+            $realCmd = Join-Path $tmp 'real payload command'
+            Copy-Item -LiteralPath $real -Destination $realCmd -Recurse
+            Copy-Item -LiteralPath $cliExe -Destination (Join-Path $realCmd 'pult.exe') -Force
+            $realInstaller = Join-Path $realCmd 'install.ps1'
+            $cmdInstall = Join-Path $cmdTmp 'install'
+            $cmdPlaces = @('-InstallDir', $cmdInstall, '-StartMenuDir', (Join-Path $cmdTmp 'start'), '-RegistryRoot', "$regRoot-cmd")
+            $cmdDesktop = Join-Path $cmdTmp 'desktop'
+            $env:PULT_DESKTOP_DIR = $cmdDesktop
+            try {
+                $r = Invoke-Child $realInstaller $cmdPlaces
+                $starter = Join-Path $familyDir 'bin\pult.cmd'
+                Write-Check ($r.Code -eq 0 -and (Test-Path -LiteralPath $starter) -and (Test-Path -LiteralPath (Join-Path $familyDir 'bin\pult'))) 'the install makes the command: pult.cmd and pult in the family folder'
+                if (-not (Test-Path -LiteralPath $starter)) { Write-Output $r.Text }
+                $said = (& $env:ComSpec /c "`"$starter`" --version" 2>&1 | Out-String).Trim()
+                Write-Check ($LASTEXITCODE -eq 0 -and $said -match '^pult [0-9]+\.[0-9]+\.[0-9]+') 'the starter starts the installed program with its arguments and hands its exit code back'
+                $null = (& $env:ComSpec /c "`"$starter`" nonsense-word" 2>&1 | Out-String)
+                Write-Check ($LASTEXITCODE -eq 2) 'and the exit code of a wrong command (2) comes through'
+                Remove-Item -LiteralPath $starter -Force
+                $r = Invoke-Child $realInstaller ($cmdPlaces + '-NoPath')
+                Write-Check ($r.Code -eq 0 -and (Test-Path -LiteralPath $starter)) 'an install with -NoPath still makes the starter'
+                $userPathNow = (Get-ItemProperty -LiteralPath 'HKCU:\Environment' -Name 'Path' -ErrorAction SilentlyContinue)
+                $userPathNow = if ($userPathNow) { [string]$userPathNow.Path } else { '' }
+                Write-Check ($userPathNow -ceq $userPathBefore) 'and the test never wrote the PATH of the user'
+
+                # The terminal uninstall takes the starter and the folder with it.
+                $r = Invoke-Child (Join-Path $cmdInstall 'uninstall.ps1') $cmdPlaces
+                Write-Check ($r.Code -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $familyDir 'bin'))) 'uninstall.ps1 takes the command away: the starters and, with the last one, the folder'
+                if ($r.Code -ne 0) { Write-Output $r.Text }
+
+                # And the entry of Settings > Apps, run by the window program itself.
+                $r = Invoke-Child $realInstaller $cmdPlaces
+                $cmdEntry = [string](Get-ItemProperty -LiteralPath "$regRoot-cmd\Microsoft\Windows\CurrentVersion\Uninstall\pult").UninstallString
+                Get-ChildItem -LiteralPath $script:appTemp -Force | Remove-Item -Force
+                $r = Invoke-Entry $cmdEntry
+                Write-Check ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $cmdInstall) -and -not (Test-Path -LiteralPath (Join-Path $familyDir 'bin'))) 'the entry of Settings > Apps takes the command away too'
+                if ($r.Code -ne 0) { Write-Output $r.Text }
+
+                # A removal that is refused leaves the command: another pult.exe (a stray copy) is no install.
+                $r = Invoke-Child $realInstaller $cmdPlaces
+                $loose2 = Join-Path $cmdTmp 'loose'
+                New-Item -ItemType Directory -Path $loose2 | Out-Null
+                Copy-Item -LiteralPath $AppExe -Destination (Join-Path $loose2 'pult-app.exe')
+                $r = Invoke-Entry "`"$(Join-Path $loose2 'pult-app.exe')`" --uninstall --start-menu-dir `"$(Join-Path $cmdTmp 'start')`" --desktop-dir `"$cmdDesktop`" --registry-root `"$regRoot-cmd`""
+                Write-Check ($r.Code -ne 0 -and (Test-Path -LiteralPath $starter)) 'a removal of a folder that is no install leaves the command of the real one'
+                $r = Invoke-Child (Join-Path $cmdInstall 'uninstall.ps1') $cmdPlaces
+            }
+            finally {
+                $env:PULT_DESKTOP_DIR = $desktopDir
+                if (Test-Path -LiteralPath "$regRoot-cmd") { Remove-Item -LiteralPath "$regRoot-cmd" -Recurse -Force }
+                if (Test-Path -LiteralPath $cmdTmp) { Remove-Item -LiteralPath $cmdTmp -Recurse -Force -ErrorAction SilentlyContinue }
+            }
+        }
 
         # A folder that is no install loses nothing.
         $loose = Join-Path $tmp 'loose'

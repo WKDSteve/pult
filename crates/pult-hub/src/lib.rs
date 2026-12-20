@@ -17,6 +17,7 @@ use appkit_core::identity::AppIdentity;
 use appkit_hub::{GuardRules, HubStatus, Limits, RunningServer, Runtime, ServeParts, serve};
 
 mod client;
+pub mod command_entry;
 mod control;
 mod link;
 mod pages;

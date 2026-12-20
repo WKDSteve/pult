@@ -119,7 +119,9 @@ Alles für den eigenen Benutzer, ohne Setup und ohne Adminrechte: Programme und 
 - **Release:** Ein Tag `vX.Y.Z` macht einen Entwurf mit `pult-X.Y.Z-x86_64-pc-windows-msvc.zip`, den ein Mensch ansieht und veröffentlicht (`.github/workflows/release.yml`).
 - **Aus dem Checkout:** `scripts\build-install.ps1` baut und ruft denselben `install.ps1` (`-BuildOnly` baut nur).
 
-Entfernen: *Einstellungen > Apps > pult* (das Fenster-Programm entfernt seine Installation selbst, `pult-app.exe --uninstall`, mit Rückfrage in einem Fenster, ohne PowerShell und ohne Konsolenfenster) oder im Terminal `uninstall.ps1` im Installationsordner.
+**Der Befehl `pult` im Terminal:** Der Installer legt einen Starter `pult.cmd` (und `pult` für Git Bash) in `%LOCALAPPDATA%\appkit-family\bin` an und trägt diesen einen Ordner einmal in den Benutzer-`PATH` ein (`HKCU\Environment`, keine Administratorrechte, nie doppelt). Danach ruft jedes *neue* Terminal `pult mute mikro` oder `pult show` mit dem Namen auf; ein schon offenes Terminal sieht den Eintrag erst nach einem Neustart. Wer den `PATH` nicht ändern will, installiert mit `-NoPath` (`install.ps1 -NoPath`, ebenso `build-install.ps1 -NoPath`): der Starter wird trotzdem angelegt, den Ordner trägt man selbst ein. Der Befehl dahinter ist `pult command install [--no-path]` und `pult command remove`. Unter Linux und macOS bleibt es bei `~/.local/bin`; fehlt der Ordner im `PATH`, sagt `install` es, geändert wird er nicht.
+
+Entfernen: *Einstellungen > Apps > pult* (das Fenster-Programm entfernt seine Installation selbst, `pult-app.exe --uninstall`, mit Rückfrage in einem Fenster, ohne PowerShell und ohne Konsolenfenster) oder im Terminal `uninstall.ps1` im Installationsordner. Beides nimmt auch den Starter zurück, den Ordner mit seinem `PATH`-Eintrag, sobald kein Starter der Familie mehr darin liegt.
 
 ## Planung
 

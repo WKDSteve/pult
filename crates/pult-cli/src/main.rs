@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod args;
+mod command_entry;
 mod console;
 mod measure;
 mod monitor;
@@ -67,6 +68,7 @@ fn main() -> ExitCode {
             .map_err(|e| e.to_string()),
         Command::Run(spec) => start_run(&spec),
         Command::Remote(request) => return remote::run(&request),
+        Command::Entry(entry) => command_entry::run_system(&entry),
         Command::Record(spec) => measure::record(&spec).map(|lines| {
             for line in lines {
                 println!("{line}");

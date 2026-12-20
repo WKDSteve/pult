@@ -15,6 +15,13 @@ the terminal). No administrator rights. The files are all copied first and then 
 or a swap that fails puts the old ones back, so the install is never a mix of versions. The entry is
 written by uninstall-entry.ps1 beside this script (appkit's release kit); it is not installed.
 
+The command: "pult" works in any new terminal (pult mute mikro, pult show). The installer runs
+"pult.exe command install": a starter pult.cmd (and pult for Git Bash) in %LOCALAPPDATA%\appkit-family\bin,
+the one folder of the family's commands, and that folder once on the PATH of your user
+(HKCU\Environment; a terminal that is open sees it only after a restart or with the line the installer
+names). It is the default; -NoPath leaves the PATH alone (the starter is still made). Without
+administrator rights; uninstall takes it back.
+
 A pult that runs goes on with the old program until it is closed: Windows lets a running program be
 renamed, so the sound does not stop for an update.
 
@@ -42,6 +49,10 @@ Where the programs go (default $env:PULT_INSTALL_DIR, else %LOCALAPPDATA%\pult\b
 Where the Start menu entry goes (default $env:PULT_START_MENU_DIR, else the current user's Start menu
 programs folder).
 
+.PARAMETER NoPath
+Do not put the folder of the command "pult" on the PATH of the user (the starter is made anyway; call it
+with its folder, or add the folder to the PATH yourself).
+
 .PARAMETER DesktopShortcut
 Also put a shortcut on the desktop (off by default; the Start menu entry is always made).
 
@@ -61,6 +72,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 param(
     [switch] $AllowElevated,
     [switch] $DesktopShortcut,
+    [switch] $NoPath,
     [string] $DesktopDir = '',
     [string] $PayloadDir = '',
     [string] $InstallDir = '',
@@ -216,6 +228,19 @@ foreach ($name in $files) {
     Remove-Item -LiteralPath (Join-Path $InstallDir "$name.old") -Force -ErrorAction SilentlyContinue
 }
 $app = Join-Path $InstallDir 'pult-app.exe'
+
+# The command "pult" in any new terminal (APP-13): the program does it itself, with the kit's code, so that
+# this and "pult-app --uninstall" write and take back the same files. A failure is said and is not the end of
+# the install: pult works with its whole path. APPKIT_FAMILY_DIR (the tests) moves the starter folder and keeps
+# the PATH of the user out of it.
+Write-Output '==> command "pult" in the terminal'
+$commandArgs = @('command', 'install')
+if ($NoPath) { $commandArgs += '--no-path' }
+$ErrorActionPreference = 'Continue'
+try { $commandOut = $null | & (Join-Path $InstallDir 'pult.exe') @commandArgs 2>&1 | Out-String }
+finally { $ErrorActionPreference = 'Stop' }
+if ($LASTEXITCODE -eq 0) { Write-Output $commandOut.TrimEnd() }
+else { Write-Warning "no command 'pult' in the terminal (the program works with its whole path): $($commandOut.Trim())" }
 
 Write-Output "==> Start menu entry in $StartMenuDir"
 New-Item -ItemType Directory -Force -Path $StartMenuDir | Out-Null

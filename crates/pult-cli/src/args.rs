@@ -51,6 +51,9 @@ USAGE:
     pult clicks <FILE.wav> [--freq <HZ>] [--quiet <S>] [--skip <S>] [--until <S>]
     pult roundtrip --to <OUTPUT> --from <INPUT|out:OUTPUT> [--count <N>] [--gap-ms <MS>]
                    [--gain-db <DB>] [--keep <FILE.wav>]
+    pult command install [--no-path]    pult command remove
+              (the command `pult` in any new terminal: a starter in the family folder, which goes
+              on the PATH of the user unless --no-path; the installer runs this)
     pult help | --help
     pult --version
 
@@ -234,10 +237,21 @@ pub enum Command {
     RoundTrip(RoundTripSpec),
     /// Ask the pult that is running.
     Remote(Remote),
+    /// Make or take away the command `pult` in any terminal.
+    Entry(Entry),
     /// Print the usage.
     Help,
     /// Print the version.
     Version,
+}
+
+/// What `pult command` does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Entry {
+    /// Write the starter; put its folder on the `PATH` of the user unless `no_path`.
+    Install { no_path: bool },
+    /// Remove the starter, and with it the folder and its `PATH` entry.
+    Remove,
 }
 
 /// Why the command line is not valid.
@@ -272,6 +286,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, UsageEr
         "record" => parse_record(args).map(Command::Record),
         "clicks" => parse_clicks(args).map(Command::Clicks),
         "roundtrip" => parse_roundtrip(args).map(Command::RoundTrip),
+        "command" => parse_entry(args).map(Command::Entry),
         "scenes" => no_more(args).map(|()| Command::Remote(Remote::Scenes)),
         "show" => match args.next().as_deref() {
             None => Ok(Command::Remote(Remote::Show { json: false })),
@@ -334,6 +349,18 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, UsageEr
         "help" | "--help" | "-h" => Ok(Command::Help),
         "--version" | "-V" => Ok(Command::Version),
         other => Err(usage(format!("unknown command \"{other}\""))),
+    }
+}
+
+fn parse_entry(mut args: impl Iterator<Item = String>) -> Result<Entry, UsageError> {
+    match args.next().as_deref() {
+        Some("install") => match args.next().as_deref() {
+            None => Ok(Entry::Install { no_path: false }),
+            Some("--no-path") => no_more(args).map(|()| Entry::Install { no_path: true }),
+            Some(other) => Err(usage(format!("unexpected argument \"{other}\""))),
+        },
+        Some("remove") => no_more(args).map(|()| Entry::Remove),
+        _ => Err(usage("command needs install [--no-path] or remove")),
     }
 }
 
@@ -640,6 +667,27 @@ mod tests {
         assert_eq!(parse(["--version".to_owned()]), Ok(Command::Version));
         assert!(parse(["devices".to_owned(), "x".to_owned()]).is_err());
         assert!(parse(["mix".to_owned()]).is_err());
+    }
+
+    #[test]
+    fn command_installs_with_or_without_the_path_and_removes() {
+        assert_eq!(
+            words("command install"),
+            Ok(Command::Entry(Entry::Install { no_path: false }))
+        );
+        assert_eq!(
+            words("command install --no-path"),
+            Ok(Command::Entry(Entry::Install { no_path: true }))
+        );
+        assert_eq!(words("command remove"), Ok(Command::Entry(Entry::Remove)));
+        for bad in [
+            "command",
+            "command add",
+            "command remove --no-path",
+            "command install --x",
+        ] {
+            assert!(words(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
