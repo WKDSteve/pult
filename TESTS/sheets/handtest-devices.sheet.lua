@@ -3,7 +3,7 @@ return {
   id = "pult.handtest-devices",
   feature = "pult.devices",
   title = "pult: pult devices lists the inputs and outputs of this machine",
-  task = "pult/abnahme-hand-blaetter-der-feature-luecken-geraete-ton",
+  task = "pult/abnahme-runde-pult-in-der-echten-app-im-browser-und-an",
   engine = "manual",
   steps = {
     { ask = "pult devices lists every input and output the Windows sound settings show, each under its heading?" },

@@ -4,7 +4,7 @@ return {
   id = "pult.handtest-drift",
   feature = "pult.drift",
   title = "pult: drift between two real devices and mixed sample rates, without a click",
-  task = "pult/abnahme-hand-blaetter-der-feature-luecken-geraete-ton",
+  task = "pult/abnahme-runde-pult-in-der-echten-app-im-browser-und-an",
   engine = "manual",
   steps = {
     { ask = "An input of one device to an output of another: after two minutes drift settles within some 10 ppm?" },

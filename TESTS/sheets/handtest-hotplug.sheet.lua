@@ -3,7 +3,7 @@ return {
   id = "pult.handtest-hotplug",
   feature = "pult.hotplug",
   title = "pult: a device unplugged while running, the rest plays on, and it comes back",
-  task = "pult/abnahme-hand-blaetter-der-feature-luecken-geraete-ton",
+  task = "pult/abnahme-runde-pult-in-der-echten-app-im-browser-und-an",
   engine = "manual",
   steps = {
     { ask = "A USB input pulled out while pult plays: the other inputs and buses play on, and its strip says (gone)?" },

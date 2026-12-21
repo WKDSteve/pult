@@ -4,7 +4,7 @@ return {
   id = "pult.handtest-midi",
   feature = "pult.midi",
   title = "pult: a MIDI controller learns its faders and keys and lights them",
-  task = "pult/abnahme-hand-blaetter-der-feature-luecken-geraete-ton",
+  task = "pult/abnahme-runde-pult-in-der-echten-app-im-browser-und-an",
   engine = "manual",
   steps = {
     { ask = "pult midi devices lists the controller, also without a running pult?" },

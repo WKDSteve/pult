@@ -4,7 +4,7 @@ return {
   id = "pult.handtest-commands",
   feature = "pult.commands",
   title = "pult: pult <command> from a second terminal steers the running pult",
-  task = "pult/abnahme-hand-blaetter-der-feature-luecken-geraete-ton",
+  task = "pult/abnahme-runde-pult-in-der-echten-app-im-browser-und-an",
   engine = "manual",
   steps = {
     { ask = "pult mute mikro in a second terminal mutes that input, and pult unmute mikro opens it again?" },

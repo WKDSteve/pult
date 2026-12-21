@@ -4,7 +4,7 @@ return {
   id = "pult.handtest-meters",
   feature = "pult.meters",
   title = "pult: levels, clipping and device glitches of a real route",
-  task = "pult/abnahme-hand-blaetter-der-feature-luecken-geraete-ton",
+  task = "pult/abnahme-runde-pult-in-der-echten-app-im-browser-und-an",
   engine = "manual",
   steps = {
     { ask = "Music on a real route: the levels in the status line and in the window follow the music?" },

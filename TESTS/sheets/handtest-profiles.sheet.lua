@@ -4,7 +4,7 @@ return {
   id = "pult.handtest-profiles",
   feature = "pult.profiles",
   title = "pult: a profile is saved, edited and loaded again",
-  task = "pult/abnahme-hand-blaetter-der-feature-luecken-geraete-ton",
+  task = "pult/abnahme-runde-pult-in-der-echten-app-im-browser-und-an",
   engine = "manual",
   steps = {
     { ask = "pult run --profile <file> starts its buses and inputs with the gain, mute, pan and matrix it says?" },

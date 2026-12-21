@@ -3,7 +3,7 @@ return {
   id = "pult.handtest-tone",
   feature = "pult.tone",
   title = "pult: pult tone plays a test tone on a device",
-  task = "pult/abnahme-hand-blaetter-der-feature-luecken-geraete-ton",
+  task = "pult/abnahme-runde-pult-in-der-echten-app-im-browser-und-an",
   engine = "manual",
   steps = {
     { ask = "pult tone --to <your speakers> plays a clean, steady tone you hear, and it ends by itself?" },

@@ -4,7 +4,7 @@ return {
   id = "pult.handtest-neovim",
   feature = "pult.neovim",
   title = "pult: :My pult in Neovim controls the running pult",
-  task = "pult/abnahme-hand-blaetter-der-feature-luecken-geraete-ton",
+  task = "pult/abnahme-runde-pult-in-der-echten-app-im-browser-und-an",
   engine = "manual",
   steps = {
     { ask = ":My pult scene abend switches the scene of the running pult?" },

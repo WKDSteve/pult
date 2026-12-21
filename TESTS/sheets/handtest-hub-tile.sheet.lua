@@ -4,7 +4,7 @@ return {
   id = "pult.handtest-hub-tile",
   feature = "pult.hub-tile",
   title = "pult: the tile in hub-desktop shows pult and opens it",
-  task = "pult/abnahme-hand-blaetter-der-feature-luecken-geraete-ton",
+  task = "pult/abnahme-runde-pult-in-der-echten-app-im-browser-und-an",
   engine = "manual",
   steps = {
     { ask = "In the running hub-desktop, pult is a tile with its icon and name?" },
