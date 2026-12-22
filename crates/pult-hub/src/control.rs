@@ -145,6 +145,10 @@ async fn serve(
 ) -> Result<(RunningServer, std::path::PathBuf, String), String> {
     let dir = appkit_hub::instance::config_folder(env, &IDENTITY)?;
     let want = wanted_port(env)?;
+    // One start at a time, from the question whether a hub runs until `hub.json` names this one:
+    // two starts at the same moment would both hear "no", and when a stranger holds the wanted
+    // port each would take a free one.
+    let starting = appkit_hub::instance::start_lock(&dir).await?;
     if let Some(other) = Box::pin(appkit_hub::instance::running_hub(&dir, &IDENTITY)).await {
         return Err(format!(
             "another pult has it (port {}, process {})",
@@ -195,6 +199,7 @@ async fn serve(
         running.shutdown().await;
         return Err(e.to_string());
     }
+    drop(starting);
     Ok((running, dir, control.to_hex()))
 }
 
@@ -347,6 +352,33 @@ mod tests {
         assert_ne!(control.port(), port);
         drop(control);
         drop(answer.join().expect("the other program"));
+    }
+
+    /// The stranger on the port never answers, so each start asks it for seconds whether it is a
+    /// hub: without the lock of the start both are past "does a hub run?" long before either
+    /// writes `hub.json`: both come up, or one trips over the files of the other and takes them
+    /// away.
+    #[test]
+    fn two_starts_at_once_with_a_taken_port_bring_one_hub() {
+        let stranger = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = stranger.local_addr().expect("its address").port();
+        let folder = Folder::new("two-starts");
+        let start = || {
+            let env = folder.env(&port.to_string());
+            thread::spawn(move || Control::start_with(env))
+        };
+        let (one, two) = (start(), start());
+        let results = [one.join().expect("a start"), two.join().expect("a start")];
+        let (control, why) = match results {
+            [Ok((control, _)), Err(why)] | [Err(why), Ok((control, _))] => (control, why),
+            [Ok((one, _)), Ok((two, _))] => {
+                panic!("two hubs, on {} and {}", one.port(), two.port())
+            }
+            [Err(one), Err(two)] => panic!("no hub: {one}; {two}"),
+        };
+        assert!(why.contains("another pult has it"), "{why}");
+        assert_ne!(control.port(), port);
+        assert_eq!(record_in(&folder.0).port, control.port());
     }
 
     #[test]

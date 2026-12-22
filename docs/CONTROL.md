@@ -13,7 +13,8 @@ lesen und steuern. Audio fließt hier nicht, das bleibt bei den Geräten.
   pult has it`. Am Ton ändert ein Problem mit dem Server nie etwas.
 - Im Konfigurationsordner (`%APPDATA%\pult`, oder `PULT_CONFIG_DIR`) stehen während des Laufs zwei Dateien: `hub.json`
   mit Port und Instanz, und `control.secret`, nur für deinen Benutzer lesbar. Am Ende verschwinden beide. Nach einem
-  Absturz bleiben sie liegen und werden beim nächsten Start ersetzt.
+  Absturz bleiben sie liegen und werden beim nächsten Start ersetzt. Daneben liegt `hub.start.lock`: Sie sorgt dafür, dass
+  von zwei gleichzeitigen Starts nur einer den Server bekommt. Sie bleibt liegen und bedeutet für sich allein nichts.
 
 Ein lokales Programm meldet sich in drei Schritten an:
 
