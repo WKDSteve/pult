@@ -265,7 +265,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
         with:
           repository: WKDSteve/lib.nvim
-          ref: 5c1a71469b12cd0e76e3f13e92475a85b98def16
+          ref: 3040c7c38b5eff694cb1b7893cc18c32676903d0
           path: .deps/lib.nvim
           persist-credentials: false
       - run: nvim -n -i NONE --headless -u NONE -l .deps/testing.nvim/scripts/testing.lua sheets run --all --root . --engine browser --strict
