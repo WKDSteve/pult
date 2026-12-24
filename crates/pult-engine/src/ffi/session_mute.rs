@@ -9,6 +9,9 @@
 //! cargo test -p pult-engine --lib --locked session_mute::m3 -- --ignored --nocapture
 //! ```
 //!
+//! Found on Windows 11 build 26300 (STEVESPC, 2026-12-24, five equal rounds): the mute silences
+//! the capture too, -23 dB before and after, nothing while muted. So it is no way for pult.
+//!
 //! What it touches: only a program of its own. The test copies itself to [`HELPER`], and that
 //! copy plays a tone on [`DEVICES`], which nobody listens to by agreement (README, "Bauen und
 //! prüfen"); without one of them the test stops. Windows remembers a mute per program path,
@@ -43,7 +46,10 @@ const HELPER_DEVICE: &str = "PULT_M3_DEVICE";
 const ROUNDS: usize = 5;
 /// How long a change may take to reach the capture before it is measured.
 const SETTLE: Duration = Duration::from_millis(500);
-const WINDOW_SECS: f64 = 1.0;
+const WINDOW_SECS: f64 = 1.2;
+/// What is left out at the start of a device recording: on STEVESPC it began with sound from
+/// before the mute (about -34 dB over the whole window, the process capture at nothing).
+const STALE_SECS: f64 = 0.2;
 /// Below this a level counts as silence, above [`LOUD_DB`] as the tone (played at -20 dB, so
 /// -23 dB RMS).
 const SILENT_DB: f64 = -80.0;
@@ -263,8 +269,15 @@ fn remove(path: &Path) {
     eprintln!("could not remove {}", path.display());
 }
 
-/// The full name and the endpoint id of the first output of [`DEVICES`] that is there.
+/// The full name and the endpoint id of the first output of [`DEVICES`] that is there. Asks on a
+/// thread of its own: cpal sets COM up on the thread that calls it, in a way [`Com`] then refuses.
 fn find_device() -> Result<(String, String), String> {
+    thread::spawn(look_for_device)
+        .join()
+        .map_err(|_| "looking for the device failed".to_owned())?
+}
+
+fn look_for_device() -> Result<(String, String), String> {
     let outputs = cpal::default_host()
         .output_devices()
         .map_err(|err| format!("listing the outputs: {err}"))?;
@@ -292,11 +305,16 @@ fn m3_helper_plays_a_tone() {
     let tone = crate::play_tone(&found, 440.0, -20.0).expect("the tone");
     // Until the measurement closes the pipe, or is gone.
     let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
-    let _com = Com::init().expect("COM");
-    for volume in volumes(&id, std::process::id()).expect("the sessions of the helper") {
-        set_mute(&volume, false).expect("unmuting the helper");
-    }
+    // On a thread without the COM cpal set up here for the tone.
+    let unmuted = thread::spawn(move || {
+        let _com = Com::init().expect("COM");
+        for volume in volumes(&id, std::process::id()).expect("the sessions of the helper") {
+            set_mute(&volume, false).expect("unmuting the helper");
+        }
+    })
+    .join();
     drop(tone);
+    assert!(unmuted.is_ok(), "the helper is unmuted");
 }
 
 /// The measurement; the module says how to run it.
@@ -360,7 +378,10 @@ fn m3_muting_a_program_and_its_capture() {
         let capture = meter.take();
         assert_eq!(*failed.lock().expect("the fault"), None, "the capture");
         let endpoint = Meter::default();
-        endpoint.add(&played.samples);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let stale = (STALE_SECS * f64::from(played.sample_rate)) as usize;
+        let from = (stale * usize::from(played.channels)).min(played.samples.len());
+        endpoint.add(&played.samples[from..]);
         Levels {
             capture,
             endpoint: endpoint.take(),
