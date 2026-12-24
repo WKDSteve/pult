@@ -147,6 +147,84 @@ p {
   }
 }
 
+/* Around every slider: on a touch screen it takes the finger in place of the slider (makeFader in app.js). */
+.fader {
+  min-width: 0;
+}
+
+.buttons {
+  display: flex;
+  gap: 0.4rem;
+}
+
+/* With a pointer everything of a strip is in view, and there is nothing to open. */
+.more {
+  display: none;
+}
+
+.extra {
+  display: contents;
+}
+
+@media (pointer: coarse) {
+  .fader {
+    touch-action: pan-y pinch-zoom;
+  }
+
+  .fader input[type="range"] {
+    pointer-events: none;
+  }
+
+  .more {
+    display: inline-block;
+  }
+
+  /* The fader has the whole width, so a finger is finer on it; what it stands at is read above it. */
+  .strip > .fader {
+    grid-column: 1 / -1;
+  }
+
+  .strip .detail {
+    grid-column: 1;
+  }
+
+  .strip .level.gain {
+    grid-area: 2 / 2;
+    justify-self: end;
+    color: var(--text);
+    font-size: 1.15rem;
+  }
+
+  .strip:not(.open) .extra {
+    display: none;
+  }
+
+  /* The words stand at the bottom edge, over the page: a line that came and went above the faders would
+     move them under the finger. The page ends far enough above it. */
+  #notice:not(:empty) {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 1;
+    margin: 0;
+    padding: 0.6rem 1rem max(0.6rem, env(safe-area-inset-bottom, 0px));
+    border-width: 1px 0 0;
+  }
+
+  body {
+    padding-bottom: 7rem;
+  }
+
+  html {
+    scroll-padding-bottom: 7rem;
+  }
+
+  .offline #notice {
+    border-top-width: 4px;
+    font-size: 1.2rem;
+    font-weight: 600;
+  }
+}
+
 /* Gate and compressor: their word, a short slider, their value. */
 .strip .knob {
   display: grid;

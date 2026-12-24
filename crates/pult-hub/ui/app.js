@@ -19,6 +19,14 @@ const RETRY_SPREAD = 0.2;
 const GAIN_MIN = -96;
 const GAIN_MAX = 24;
 const METER_FLOOR = -60;
+// The hub answers an operation within 2 s, if only to say that the route did not. Nothing after this
+// long means that the way to it is gone.
+const OP_TIMEOUT_MS = 5000;
+// A fader under a finger sends at most five values a second (the hub takes 60 changes in 10 s from the
+// strictest of its limits), and the mixer glides from one to the next.
+const LIVE_MS = 200;
+// A finger that moves less than this has not decided between the fader and the page.
+const SLOP_PX = 8;
 
 // Numbers in the notation of the browser's language, always with one decimal so a changing level keeps
 // its width (the level and the status line use tabular digits). A rounded -0.0 loses its sign.
@@ -75,6 +83,8 @@ function notice(text, problem = false) {
 function needsPairing(why) {
   token = null;
   storeToken(null);
+  nowDisconnected();
+  document.body.classList.remove("offline");
   element("mixer").hidden = true;
   notice(why, true);
   // The command is not a word of the page's language: a translator leaves it alone.
@@ -120,26 +130,105 @@ function followThemeColor() {
 }
 followThemeColor();
 
+// ── the connection ───────────────────────────────────────────────────────────────────────────
+
+// Connected is what the stream last showed, not what is hoped. Each loss starts a new `connection`:
+// whatever a finger holds or a queue keeps from the one before is void and never sent later.
+let connected = false;
+let connection = 0;
+let openStream = null;
+let lastState = null;
+// What the notice of a lost connection adds when a change was on its way.
+let doubt = "";
+
+function nowConnected() {
+  if (connected) {
+    return;
+  }
+  connected = true;
+  doubt = "";
+  document.body.classList.remove("offline");
+  if (element("notice").textContent.startsWith("Not connected")) {
+    notice("");
+  }
+  keepAwake();
+}
+
+function nowDisconnected() {
+  if (!connected) {
+    return;
+  }
+  connected = false;
+  connection += 1;
+  letSleep();
+  if (token !== null && lastState !== null) {
+    show(lastState); // A fader in the hand goes back to what the mixer last said.
+  }
+}
+
+// A phone used as a deck does not go dark while the deck is live. The browser lets the lock go when the
+// page is hidden; the next connection, made when it is seen again, takes a new one. A browser without
+// it, or one that refuses (a low battery), changes nothing else.
+const byFinger = matchMedia("(pointer: coarse)");
+let wakeLock = null;
+
+async function keepAwake() {
+  if (!byFinger.matches || !("wakeLock" in navigator)) {
+    return;
+  }
+  const asked = connection;
+  try {
+    const lock = await navigator.wakeLock.request("screen");
+    if (!connected || asked !== connection) {
+      await lock.release();
+      return;
+    }
+    wakeLock = lock;
+  } catch {
+    // The screen goes dark as it always does.
+  }
+}
+
+function letSleep() {
+  wakeLock?.release().catch(() => {});
+  wakeLock = null;
+}
+
 // ── asking ───────────────────────────────────────────────────────────────────────────────────
 
 let writing = Promise.resolve();
 
-// One operation at a time, in the order they were asked for.
-function ask(op) {
-  writing = writing.then(() => send(op));
+// One operation at a time, in the order they were asked for. Without a connection nothing is sent, and
+// nothing waits for one: a change made minutes later would surprise. `quiet`: no word when it went well.
+function ask(op, quiet = false) {
+  const asked = connection;
+  writing = writing.then(() => {
+    if (connected && asked === connection) {
+      return send(op, quiet);
+    }
+    if (token !== null) {
+      notice("Not connected: nothing was changed.", true);
+    }
+    return undefined;
+  });
   return writing;
 }
 
-async function send(op) {
+async function send(op, quiet) {
   let reply;
   try {
     reply = await fetch(`${API}/ops`, {
       method: "POST",
       headers: authorized({ "Content-Type": "application/json" }),
       body: JSON.stringify(op),
+      signal: AbortSignal.timeout(OP_TIMEOUT_MS),
     });
   } catch {
+    // The stream may look alive for a while longer (a phone that lost its network): it is asked again.
+    doubt = "The last change may not have happened. ";
     notice("pult did not answer; the change may not have happened.", true);
+    nowDisconnected();
+    openStream?.abort();
     return;
   }
   if (reply.status === 401) {
@@ -148,7 +237,9 @@ async function send(op) {
   }
   const answer = await reply.json().catch(() => ({}));
   if (reply.ok) {
-    notice((answer.lines ?? []).join("; "));
+    if (!quiet) {
+      notice((answer.lines ?? []).join("; "));
+    }
   } else {
     notice(answer.error?.message ?? `pult answered ${reply.status}.`, true);
   }
@@ -197,10 +288,95 @@ function holdSlider(slider, send) {
   return () => inHand || waiting > 0;
 }
 
+// A finger on `slider`. The browser's own slider jumps to where it is tapped, and a finger that only
+// wants to scroll taps it: up to 24 dB in one touch. So on a touch screen the slider itself takes no
+// finger (style.css), and this does: a tap changes nothing, a drag moves the value from where it stands,
+// by as much as the finger goes, once it clearly goes sideways; up and down stays the page's. The slider
+// below stays the browser's, for the keyboard and a screen reader. `send` gets the value while it moves,
+// the newest at most every LIVE_MS, and always the last. A lost connection takes the fader out of the hand.
+function makeFader(slider, send) {
+  const node = make("div", "fader");
+  node.append(slider);
+  let grip = null;
+  let next = null;
+  let sending = null;
+
+  const pump = async () => {
+    const mine = connection;
+    sending = mine;
+    while (next !== null && mine === connection) {
+      const value = next;
+      next = null;
+      const pause = new Promise((done) => setTimeout(done, LIVE_MS));
+      await send(value);
+      if (next !== null || grip !== null) {
+        await pause;
+      }
+    }
+    if (sending === mine) {
+      sending = null;
+    }
+  };
+
+  const held = () =>
+    (grip !== null && grip.connection === connection) || sending === connection;
+
+  node.addEventListener("pointerdown", (event) => {
+    // The slider itself was hit: a mouse, which the browser serves.
+    if (event.target === slider || event.button !== 0 || !connected) {
+      return;
+    }
+    if (grip === null || grip.connection !== connection) {
+      grip = { id: event.pointerId, x: event.clientX, y: event.clientY, from: 0, moving: false, connection };
+      // A finger stays with what it touched; a mouse beside it does so only when told, and let go
+      // elsewhere it would hold the fader for ever.
+      node.setPointerCapture(event.pointerId);
+    }
+  });
+  node.addEventListener("pointermove", (event) => {
+    if (grip?.id !== event.pointerId || grip.connection !== connection) {
+      return;
+    }
+    if (!grip.moving) {
+      const across = Math.abs(event.clientX - grip.x);
+      if (across < SLOP_PX || across <= Math.abs(event.clientY - grip.y)) {
+        return;
+      }
+      grip.moving = true;
+      grip.x = event.clientX; // The way to the decision is not a change yet.
+      grip.from = Number(slider.value);
+    }
+    const range = Number(slider.max) - Number(slider.min);
+    const before = slider.value;
+    slider.value = grip.from + ((event.clientX - grip.x) / node.clientWidth) * range;
+    if (slider.value !== before) {
+      slider.dispatchEvent(new CustomEvent("moved"));
+      next = Number(slider.value);
+      if (sending !== connection) {
+        pump();
+      }
+    }
+  });
+  node.addEventListener("pointerup", (event) => {
+    // What has not gone out yet is in `next`, and the pump sends it.
+    if (grip?.id === event.pointerId) {
+      grip = null;
+    }
+  });
+  node.addEventListener("pointercancel", (event) => {
+    // Not let go but taken away (the page scrolls, a system gesture): nothing more is sent.
+    if (grip?.id === event.pointerId) {
+      grip = null;
+      next = null;
+    }
+  });
+  return { node, held };
+}
+
 // A small slider for the one knob of a gate or a compressor, 0 (off) to 10. Its `update` leaves it
 // alone while it is in the hand.
 function makeKnob(address, word, what) {
-  const label = make("label", "knob");
+  const label = make("div", "knob");
   const name = make("span", "level", word);
   const slider = make("input");
   slider.type = "range";
@@ -208,19 +384,22 @@ function makeKnob(address, word, what) {
   slider.max = 10;
   slider.step = 0.5;
   const value = make("span", "level");
-  label.append(name, slider, value);
+  const fader = makeFader(slider, (set) => ask({ op: "set", address, value: set }, true));
+  label.append(name, fader.node, value);
   const says = (amount) => (amount > 0 ? tenths.format(amount) : "off");
 
-  slider.addEventListener("input", () => {
+  const tell = () => {
     value.textContent = says(Number(slider.value));
-  });
+  };
+  slider.addEventListener("input", tell);
+  slider.addEventListener("moved", tell);
   const held = holdSlider(slider, (set) => ask({ op: "set", address, value: set }));
 
   return {
     node: label,
     update(amount, called) {
       slider.setAttribute("aria-label", `${what} of ${called}`);
-      if (!held()) {
+      if (!held() && !fader.held()) {
         slider.value = amount;
         value.textContent = says(amount);
       }
@@ -249,8 +428,21 @@ function makeStrip(address, title, isInput) {
   slider.min = GAIN_MIN;
   slider.max = GAIN_MAX;
   slider.step = 0.5;
-  const gain = make("span", "level");
-  li.append(name, mute, detail, meter, level, slider, gain);
+  const gain = make("span", "level gain");
+  const fader = makeFader(slider, (value) =>
+    ask({ op: "set", address: `${address}/gain`, value, ramp_ms: LIVE_MS }, true),
+  );
+  // On a touch screen a strip is its fader and its mute; the rest opens with this button (style.css).
+  const more = make("button", "more", "More");
+  more.type = "button";
+  more.setAttribute("aria-expanded", "false");
+  more.addEventListener("click", () => {
+    more.setAttribute("aria-expanded", String(li.classList.toggle("open")));
+  });
+  const buttons = make("span", "buttons");
+  buttons.append(mute, more);
+  const extra = make("div", "extra");
+  li.append(name, buttons, detail, meter, level, fader.node, gain, extra);
 
   // What an input has before its fader, and a bus behind its sum.
   const gate = isInput ? makeKnob(`${address}/gate`, "Gate", "Gate") : null;
@@ -258,7 +450,7 @@ function makeStrip(address, title, isInput) {
   const eq = isInput ? null : make("button");
   const limit = isInput ? null : make("button");
   if (isInput) {
-    li.append(gate.node, comp.node);
+    extra.append(gate.node, comp.node);
   } else {
     eq.type = "button";
     eq.className = "eq";
@@ -266,7 +458,7 @@ function makeStrip(address, title, isInput) {
     limit.type = "button";
     limit.className = "limit";
     limit.textContent = "LIM";
-    li.append(eq, limit);
+    extra.append(eq, limit);
     eq.addEventListener("click", () => {
       ask({ op: "set", address: `${address}/eq`, value: !shown.eq_on });
     });
@@ -279,9 +471,11 @@ function makeStrip(address, title, isInput) {
   mute.addEventListener("click", () => {
     ask({ op: "set", address: `${address}/mute`, value: !shown.muted });
   });
-  slider.addEventListener("input", () => {
+  const tell = () => {
     gain.textContent = decibels(Number(slider.value));
-  });
+  };
+  slider.addEventListener("input", tell);
+  slider.addEventListener("moved", tell);
   const held = holdSlider(slider, (value) =>
     ask({ op: "set", address: `${address}/gain`, value }),
   );
@@ -297,6 +491,7 @@ function makeStrip(address, title, isInput) {
       mute.setAttribute("aria-label", `Mute ${called}`);
       meter.setAttribute("aria-label", `Level of ${called}`);
       slider.setAttribute("aria-label", `Gain of ${called}`);
+      more.setAttribute("aria-label", `More of ${called}`);
       if (isInput) {
         // A pult older than these says nothing of them: they read as off.
         gate.update(state.gate ?? 0, called);
@@ -309,7 +504,7 @@ function makeStrip(address, title, isInput) {
       }
       meter.value = state.peak_db === null ? METER_FLOOR : state.peak_db;
       level.textContent = state.peak_db === null ? "silence" : decibels(state.peak_db);
-      if (!held()) {
+      if (!held() && !fader.held()) {
         slider.value = state.gain_db;
         gain.textContent = decibels(state.gain_db);
       }
@@ -381,6 +576,7 @@ function clock(seconds) {
 }
 
 function show(state) {
+  lastState = state;
   element("mixer").hidden = false;
   const route = element("route");
   if (state.profile === null || state.profile === undefined) {
@@ -428,7 +624,6 @@ function show(state) {
 
 // ── following ────────────────────────────────────────────────────────────────────────────────
 
-let openStream = null;
 let wakeUp = null;
 
 // Waits `ms` (for ever when it is not finite), or until the page is shown or hidden.
@@ -475,9 +670,6 @@ async function followStream() {
     if (!reply.ok || !reply.body) {
       throw new Error(`stream: ${reply.status}`);
     }
-    if (element("notice").textContent.startsWith("pult does not answer")) {
-      notice("");
-    }
     const reader = reply.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "";
     for (;;) {
@@ -502,6 +694,7 @@ async function followStream() {
         if (data !== "") {
           show(JSON.parse(data));
           delivered = true;
+          nowConnected();
         }
       }
     }
@@ -513,6 +706,7 @@ async function followStream() {
     clearTimeout(idle);
     stop.abort();
     openStream = null;
+    nowDisconnected();
   }
 }
 
@@ -542,7 +736,11 @@ async function follow() {
       continue; // Closed on purpose, not a route that ended.
     }
     if (token !== null) {
-      notice("pult does not answer: the route has ended, or is about to start.", true);
+      document.body.classList.add("offline");
+      notice(
+        `Not connected. ${doubt}pult does not answer: the route has ended, or is about to start.`,
+        true,
+      );
       // A stream that showed something and then ended starts the pace again; one that failed slows it.
       const wait = retryDelay(delivered ? 0 : failures);
       failures = delivered ? 1 : failures + 1;

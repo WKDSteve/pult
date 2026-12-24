@@ -42,7 +42,7 @@ local helpers = [[(() => {
     };
     return true;
   };
-  t.lost = () => document.getElementById("notice").textContent.startsWith("pult does not answer");
+  t.lost = () => document.getElementById("notice").textContent.includes("pult does not answer");
   window.__t = t;
   return true;
 })()]]

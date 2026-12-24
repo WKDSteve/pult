@@ -571,6 +571,16 @@ ist eine Fernbedienung, kein zweites Pult; was angezeigt wird, kommt immer von p
 die Anmeldung danach nur für diesen Tab, bis die Route endet. Nach dem Ende der Route verlangt die Seite einen neuen Link
 (`pult open`). Sie hört nur auf `127.0.0.1` und lädt nichts von anderswo.
 
+**Auf einem Touch-Gerät** zeigt jeder Kanalzug Pegel, Fader und Mute; Gate, Comp, EQ und LIM öffnet **More**.
+
+- **Fader:** Waagerecht ziehen, von irgendwo auf der Bahn. Der Wert geht von dort weiter, wo er steht; Antippen ändert
+  nichts, senkrecht wischen scrollt die Seite. Beim Ziehen hörst du die Änderung gleich, der letzte Wert gilt.
+- **Verbindung weg:** Unten steht groß „Not connected“. Der Mischer bleibt, wie er ist, der Fader springt auf den Stand,
+  den pult zuletzt gemeldet hat, und nichts wird später nachgeschickt. Nach der Rückkehr fasst du den Fader neu an.
+- **Bildschirm:** Er bleibt an, solange die Seite zu sehen und verbunden ist, wenn der Browser das kann.
+- **Vom Handy aus:** pult ist nicht im Netz erreichbar. Über USB: `adb reverse tcp:17619 tcp:17619`, dann den Link aus
+  `pult open --print` innerhalb von 60 Sekunden im Browser des Handys öffnen.
+
 ### Aus dem Hub
 
 In `hub-desktop` ist pult eine Kachel: Sie startet das Fenster mit dem zuletzt geöffneten Profil, zeigt die Fernbedienung,

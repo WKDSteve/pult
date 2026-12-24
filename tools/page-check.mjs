@@ -25,9 +25,9 @@ const { chromium } = require("@playwright/test");
 const { AxeBuilder } = require("@axe-core/playwright");
 
 // PULT_PAGE_SHOTS=<folder>: also a screenshot of each theme there, to look at the colours by hand.
-async function shot(name) {
+async function shot(name, of = page) {
   if (process.env.PULT_PAGE_SHOTS) {
-    await page.screenshot({ path: join(process.env.PULT_PAGE_SHOTS, `pult-${name}.png`), fullPage: true });
+    await of.screenshot({ path: join(process.env.PULT_PAGE_SHOTS, `pult-${name}.png`), fullPage: true });
   }
 }
 
@@ -445,11 +445,14 @@ try {
   // What is hit is big enough: 24 px with a pointer, 44 px where a finger does it.
   const targets = () =>
     page.evaluate(() =>
-      [...document.querySelectorAll("#mixer button, #mixer input[type=range]")].map((node) => {
+      [...document.querySelectorAll("#mixer button:not(.more), #mixer input[type=range]")].map((node) => {
         const box = node.getBoundingClientRect();
         return [node.getAttribute("aria-label") ?? node.textContent, box.width, box.height];
       }),
     );
+  check("with a pointer a strip shows everything and has nothing to open", await page.evaluate(() =>
+    [...document.querySelectorAll(".more")].every((node) => node.offsetParent === null) &&
+    document.querySelector(".extra input").offsetParent !== null));
   const small = (list, least) => list.filter(([, w, h]) => w < least || h < least).map(([n]) => n);
   check("buttons and sliders are 24 px or more", small(await targets(), 24).length === 0,
     small(await targets(), 24).join(", "));
@@ -468,6 +471,12 @@ try {
   await fingers.goto(`${origin}/`);
   await fingers.locator("#buses .strip").first().waitFor();
   check("a touch screen is asked as one", await fingers.evaluate(() => matchMedia("(pointer: coarse)").matches));
+  check("there a strip shows its fader and its mute", await fingers.evaluate(() =>
+    [...document.querySelectorAll(".extra")].every((node) => getComputedStyle(node).display === "none")));
+  for (const more of await fingers.locator(".more").all()) {
+    await more.tap();
+    check("More opens the rest", (await more.getAttribute("aria-expanded")) === "true");
+  }
   const reach = await fingers.evaluate(() =>
     [...document.querySelectorAll("#mixer button, #mixer input[type=range]")].map((node) => {
       const box = node.getBoundingClientRect();
@@ -475,6 +484,175 @@ try {
     }));
   check("on a touch screen they are 44 px or more", small(reach, 43.5).length === 0, small(reach, 43.5).join(", "));
   await touch.close();
+
+  // The deck under a finger, against the hub itself, with the touches a screen makes.
+  const session = await page.evaluate(() => sessionStorage.getItem("pult.session"));
+  const phone = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 700 } });
+  await phone.addInitScript((session) => {
+    sessionStorage.setItem("pult.session", session);
+    window.locks = { asked: 0, held: 0 };
+    Object.defineProperty(navigator, "wakeLock", {
+      value: {
+        request: async () => {
+          window.locks.asked += 1;
+          if (window.refuseLock) {
+            throw new DOMException("refused", "NotAllowedError");
+          }
+          window.locks.held += 1;
+          return { release: async () => { window.locks.held -= 1; } };
+        },
+      },
+    });
+  }, session);
+  const deck = await phone.newPage();
+  deck.on("pageerror", (error) => problems.push(String(error)));
+  const sent = [];
+  deck.on("request", (request) => {
+    if (request.url().endsWith("/api/pult/ops")) {
+      sent.push({ ...request.postDataJSON(), at: Date.now() });
+    }
+  });
+  await deck.goto(`${origin}/`);
+  await deck.locator("#buses .strip").first().waitFor();
+  const cdp = await phone.newCDPSession(deck);
+  const finger = (type, x, y) =>
+    cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+  const pause = (ms) => deck.waitForTimeout(ms);
+  const fader = deck.getByRole("slider", { name: "Gain of CABLE" });
+  const shownGain = async () => Number(await fader.inputValue());
+  const place = async () => {
+    const box = await fader.boundingBox();
+    return { left: box.x, width: box.width, y: box.y + box.height / 2 };
+  };
+  await setOutside("input/1/gain", -20);
+  await follows(fader, "-20");
+  let at = await place();
+  await shot("phone", deck);
+
+  await deck.touchscreen.tap(at.left + at.width * 0.95, at.y);
+  await pause(400);
+  check("a tap on a fader changes nothing", sent.length === 0 && (await shownGain()) === -20, JSON.stringify(sent));
+
+  await finger("touchStart", at.left + at.width * 0.8, at.y);
+  for (let step = 1; step <= 12; step += 1) {
+    await finger("touchMove", at.left + at.width * 0.8 + step, at.y - step * 15);
+    await pause(16);
+  }
+  await finger("touchEnd");
+  await pause(400);
+  check("a finger that scrolls over a fader scrolls", (await deck.evaluate(() => scrollY)) > 50,
+    String(await deck.evaluate(() => scrollY)));
+  check("and changes nothing", sent.length === 0 && (await shownGain()) === -20, JSON.stringify(sent));
+  await deck.evaluate(() => scrollTo(0, 0));
+  await pause(200);
+
+  // A slow drag to the right, away from the thumb: the value goes on from where it stood.
+  at = await place();
+  await finger("touchStart", at.left + 20, at.y);
+  for (let step = 1; step <= 50; step += 1) {
+    await finger("touchMove", at.left + 20 + step * 2, at.y);
+    await pause(20);
+  }
+  const inHand = await shownGain();
+  // 100 px, of which the first ones only tell the fader from the page.
+  const wentBy = ((inHand + 20) / 120) * at.width;
+  check("a drag moves the value by what the finger goes", wentBy > 80 && wentBy <= 100, `${wentBy} px`);
+  check("a fader has the width of its strip", at.width > 300, `${at.width} px`);
+  await finger("touchEnd");
+  await pause(500);
+  const spaces = sent.slice(1).map((op, i) => op.at - sent[i].at);
+  check("it is heard while it moves, at most five times a second",
+    sent.length >= 3 && spaces.every((ms) => ms >= 180), spaces.join(" "));
+  check("each step glides", sent.every((op) => op.ramp_ms === 200));
+  check("the last value goes out", sent.at(-1)?.value === inHand && (await shownGain()) === inHand,
+    `${sent.at(-1)?.value} / ${inHand}`);
+  check("words at the edge move no fader", (await place()).y === at.y);
+
+  // Let go right after the last move, well inside the pause after the one before.
+  sent.length = 0;
+  await finger("touchStart", at.left + 200, at.y);
+  await finger("touchMove", at.left + 185, at.y);
+  await finger("touchMove", at.left + 180, at.y);
+  await pause(40);
+  await finger("touchMove", at.left + 100, at.y);
+  await finger("touchEnd");
+  const letGoAt = await shownGain();
+  await pause(600);
+  check("let go inside the pause the last value goes out all the same",
+    sent.length === 2 && sent.at(-1).value === letGoAt && (await shownGain()) === letGoAt,
+    `${JSON.stringify(sent)} / ${letGoAt}`);
+
+  // The connection breaks with the fader in the hand.
+  const before2 = letGoAt;
+  await deck.route("**/api/pult/**", (route) => route.abort());
+  await finger("touchStart", at.left + 60, at.y);
+  await finger("touchMove", at.left + 75, at.y);
+  await finger("touchMove", at.left + 140, at.y);
+  await deck.waitForFunction(() => document.body.classList.contains("offline"));
+  const words = await deck.locator("#notice").textContent();
+  check("a lost connection says so", words.startsWith("Not connected") && words.includes("may not have happened"), words);
+  check("in large type", await deck.evaluate(() => parseFloat(getComputedStyle(document.getElementById("notice")).fontSize) >= 18));
+  check("the fader shows what the mixer last said", (await shownGain()) === before2, String(await shownGain()));
+  check("the screen may go dark", (await deck.evaluate(() => window.locks.held)) === 0);
+  await shot("phone-offline", deck);
+  sent.length = 0;
+  const muteOnDeck = deck.getByRole("button", { name: "Mute CABLE" });
+  const wasMuted = await muteOnDeck.getAttribute("aria-pressed");
+  await deck.evaluate(() => document.querySelector("#inputs .strip button").click());
+  await finger("touchMove", at.left + 180, at.y);
+  await pause(300);
+  check("without a connection a mute stays as it is, and nothing is sent",
+    (await muteOnDeck.getAttribute("aria-pressed")) === wasMuted && sent.length === 0, JSON.stringify(sent));
+  await deck.unroute("**/api/pult/**");
+  await deck.waitForFunction(() => !document.body.classList.contains("offline"), null, { timeout: 10_000 });
+  check("back again the words go", (await deck.locator("#notice").textContent()) === "");
+  await finger("touchMove", at.left + 220, at.y);
+  await finger("touchMove", at.left + 260, at.y);
+  await finger("touchEnd");
+  await pause(500);
+  check("the finger that was down all the time holds nothing any more",
+    sent.length === 0 && (await shownGain()) === before2, JSON.stringify(sent));
+  await finger("touchStart", at.left + 60, at.y);
+  await finger("touchMove", at.left + 75, at.y);
+  await finger("touchMove", at.left + 95, at.y);
+  await finger("touchEnd");
+  await pause(500);
+  check("a new touch moves it again", sent.length >= 1 && (await shownGain()) > before2, JSON.stringify(sent));
+
+  // A mouse on the same screen, let go beside the fader before it moved it.
+  at = await place();
+  await deck.mouse.move(at.left + 60, at.y);
+  await deck.mouse.down();
+  await deck.mouse.move(at.left + 60, at.y + 60, { steps: 6 });
+  await deck.mouse.up();
+  await setOutside("input/1/gain", -9);
+  check("a mouse let go beside the fader holds nothing", await follows(fader, "-9"));
+
+  // The screen stays on while the deck is live and seen, and only then.
+  const locks = () => deck.evaluate(() => window.locks);
+  const seen1 = await locks();
+  check("the screen is kept on", seen1.held === 1, JSON.stringify(seen1));
+  const hide = (hidden) =>
+    deck.evaluate((hidden) => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+  await hide(true);
+  await pause(300);
+  check("not while the page is hidden", (await locks()).held === 0);
+  await hide(false);
+  await pause(800);
+  const seen2 = await locks();
+  check("seen again it is asked for anew", seen2.held === 1 && seen2.asked === seen1.asked + 1, JSON.stringify(seen2));
+  await deck.evaluate(() => { window.refuseLock = true; });
+  await hide(true);
+  await pause(300);
+  await hide(false);
+  await pause(800);
+  check("a browser that refuses changes nothing else", (await locks()).held === 0 &&
+    (await deck.locator("#notice").textContent()) === "" && (await deck.locator("#mixer").isVisible()));
+  await phone.close();
+  await setOutside("input/1/gain", 0);
 
   // A hub that does not answer is asked less and less often: gaps of about 1, 2, 4 s.
   const asked = [];

@@ -1,5 +1,5 @@
 -- The remote control on a touch screen, measured in the page of the real hub (demo mixer): Chromium with `touch = true`
--- answers `(pointer: coarse)`, and then every button and slider of the mixer is 44 x 44 px or more, and the names a translator must not touch carry
+-- answers `(pointer: coarse)`, and then every button and slider of the mixer is 44 x 44 px or more (each strip opened with its More first), and the names a translator must not touch carry
 -- `translate="no"`. tools/page-check.mjs asks the first of these of a stubbed stream; this one asks it of the demo hub.
 -- The page has no text field (no iOS zoom to measure). Only the thumb itself (a neighbour hit by mistake, a slider dragged without a slip) stays with a person:
 -- handtest-phone.sheet.lua.
@@ -21,6 +21,14 @@ return {
       note = "paired: two buses",
     },
     { expect = "matchMedia('(pointer: coarse)').matches", note = "the page runs on a touch screen" },
+    {
+      expect = "[...document.querySelectorAll('.extra')].every((e) => getComputedStyle(e).display === 'none')",
+      note = "a strip shows its fader and its mute only",
+    },
+    {
+      expect = "[...document.querySelectorAll('.more')].map((e) => e.click()).length === 5",
+      note = "every strip opened",
+    },
     {
       measure = "Math.min(...[...document.querySelectorAll('#mixer button, #mixer input[type=range]')]"
         .. ".map((e) => { const r = e.getBoundingClientRect(); return Math.min(r.width, r.height); }))",
