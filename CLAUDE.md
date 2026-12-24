@@ -59,7 +59,9 @@ CLEAN of `full` alone is not enough.
 - Before writing or changing HTML, CSS or client-side JS, use the `modern-web-guidance` skill (`search` → `retrieve` →
   verify). Not for Rust, backend, CI or build config.
 - For open-ended modernisation: `npx -y modern-web-guidance@latest legacy-scan crates/pult-hub/ui --json`, check each
-  finding against `keepWhen`/`dropWhen`. Local and agent sessions only, no CI step.
+  finding against `keepWhen`/`dropWhen`. The CI fails on a new finding (`pnpm --dir tools/page-check lint:legacy`, job
+  `page`, pinned scanner); one that is right as it is goes into `tools/page-check/lint/legacy-scan.baseline.json` with
+  its reason.
 - Rules: the maintainer's ruleset for the web platform (private, so not named or cited here by id).
 - `.claude/settings.json` turns the tool's telemetry off and allows only `npx -y modern-web-guidance@latest *`.
 - Git: in a cloud session (`CLAUDE_CODE_REMOTE` is set) never push to `main`, only to your own `claude/…` branch; a local session lands it by rebase and the device key re-signs it (`GIT-09`). "Push to main" (`GIT-01`) applies locally only.

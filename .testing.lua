@@ -24,7 +24,7 @@ return {
     profiles = {
       quick = { "fmt", "tools-test", "control-chars", "color-literals", "process-starts" },
       full = { "quick", "clippy", "test" },
-      browser = { "page-install", "lint-css", "page-build", "page-check", "sheets" },
+      browser = { "page-install", "lint-css", "lint-legacy", "page-build", "page-check", "sheets" },
     },
     steps = {
       -- the test sheets of the browser engine, as the job page runs them: desktop sheets (a window) stay out
@@ -62,6 +62,8 @@ return {
       },
       -- every CSS feature of the page against the target of .mwgrc (Biome useBaseline)
       ["lint-css"] = { run = { pnpm, "--dir", "tools/page-check", "lint:css" }, timeout = "5m" },
+      -- no new legacy web pattern in the page (modern-web-guidance, tools/page-check/lint)
+      ["lint-legacy"] = { run = { pnpm, "--dir", "tools/page-check", "lint:legacy" }, timeout = "5m" },
       ["page-build"] = {
         run = { "cargo", "build", "-p", "pult-hub", "--example", "demo-hub", "--locked" },
         timeout = "30m",
