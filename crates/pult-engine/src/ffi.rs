@@ -657,6 +657,9 @@ fn engine_period(enumerator: &IMMDeviceEnumerator, id: &str) -> Result<crate::En
 }
 
 #[cfg(test)]
+mod session_mute;
+
+#[cfg(test)]
 mod tests {
     use std::time::Duration;
 
