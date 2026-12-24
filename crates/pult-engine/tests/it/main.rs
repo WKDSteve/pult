@@ -9,6 +9,7 @@
 mod sequence;
 
 mod automix;
+mod backup_device;
 mod bus_comp;
 mod bus_delay;
 mod channel_strip;

@@ -1026,6 +1026,9 @@ impl Running {
                 let _ = write!(line, "  delay {:.1} ms", spec.delay_ms);
             }
             line.push_str(&self.latency_summary(index));
+            if let Some(backup) = &spec.backup {
+                let _ = write!(line, "  backup {}", quoted(backup));
+            }
             if spec.muted {
                 line.push_str("  muted");
             }

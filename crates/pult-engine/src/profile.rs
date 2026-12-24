@@ -7,6 +7,7 @@
 //! [[bus]]
 //! name = "A1"                  # 1 to 8 letters, digits, - or _
 //! device = "Focusrite"         # a unique part of the output's name
+//! backup = "Headset"           # optional: the output the bus plays on while `device` is gone
 //! label = "Boxen"              # optional, what the window calls it
 //! gain_db = 0                  # optional
 //! mute = false                 # optional
@@ -209,6 +210,7 @@ struct SceneBusEntry {
 struct BusEntry {
     name: String,
     device: String,
+    backup: Option<String>,
     label: Option<String>,
     #[serde(default)]
     gain_db: f32,
@@ -764,6 +766,7 @@ fn buses(entries: Vec<BusEntry>) -> Result<Vec<BusSpec>, ProfileError> {
         buses.push(BusSpec {
             name: entry.name,
             device: entry.device,
+            backup: entry.backup,
             label: entry.label,
             gain_db: entry.gain_db,
             muted: entry.mute,
@@ -939,10 +942,11 @@ pub fn render(spec: &RouteSpec) -> String {
     for bus in &spec.buses {
         let _ = write!(
             text,
-            "\n[[bus]]\nname = {}\ndevice = {}\n{}gain_db = {}\nmute = {}\n",
+            "\n[[bus]]\nname = {}\ndevice = {}\n{}{}gain_db = {}\nmute = {}\n",
             quoted(&bus.name),
             quoted(&bus.device),
-            label_line(bus.label.as_ref()),
+            text_line("backup", bus.backup.as_ref()),
+            text_line("label", bus.label.as_ref()),
             bus.gain_db,
             bus.muted
         );
@@ -1045,7 +1049,7 @@ fn render_input(text: &mut String, spec: &RouteSpec, input: &InputSpec) {
         "\n[[input]]\n{key} = {}\nbuses = [{}]\n{}gain_db = {}\npan = {}\n",
         quoted(&input.device),
         buses.join(", "),
-        label_line(input.label.as_ref()),
+        text_line("label", input.label.as_ref()),
         input.gain_db,
         input.pan,
     );
@@ -1313,7 +1317,8 @@ fn set_duck(table: &mut Table, duck: &DuckSettings) {
 
 /// The settings of `bus` into its table, all but its name, device and equalizer.
 fn set_bus(table: &mut Table, bus: &BusSpec) {
-    set_label(table, bus.label.as_ref());
+    set_text(table, "backup", bus.backup.as_ref());
+    set_text(table, "label", bus.label.as_ref());
     set_number(table, "gain_db", bus.gain_db);
     set_switch(table, "mute", bus.muted);
     // On unless the file says otherwise.
@@ -1418,7 +1423,7 @@ fn merged(existing: &str, spec: &RouteSpec) -> Option<String> {
         if listed.as_ref() != Some(&routed) {
             set(table, "buses", Array::from_iter(routed).into());
         }
-        set_label(table, input.label.as_ref());
+        set_text(table, "label", input.label.as_ref());
         set_number(table, "gain_db", input.gain_db);
         set_number(table, "pan", input.pan);
         set_number(table, "gate", input.gate);
@@ -1545,14 +1550,14 @@ fn set(table: &mut Table, key: &str, value: Value) {
     }
 }
 
-fn set_label(table: &mut Table, label: Option<&String>) {
-    match label {
-        Some(label) if text_of(table, "label") != Some(label) => {
-            set(table, "label", label.as_str().into());
+fn set_text(table: &mut Table, key: &str, text: Option<&String>) {
+    match text {
+        Some(text) if text_of(table, key) != Some(text) => {
+            set(table, key, text.as_str().into());
         }
         Some(_) => {}
         None => {
-            table.remove("label");
+            table.remove(key);
         }
     }
 }
@@ -1613,9 +1618,9 @@ fn set_switch(table: &mut Table, key: &str, on: bool) {
     }
 }
 
-/// The line of a label in a rendered profile; empty without one.
-fn label_line(label: Option<&String>) -> String {
-    label.map_or_else(String::new, |label| format!("label = {}\n", quoted(label)))
+/// The line of an optional text in a rendered profile; empty without one.
+fn text_line(key: &str, text: Option<&String>) -> String {
+    text.map_or_else(String::new, |text| format!("{key} = {}\n", quoted(text)))
 }
 
 /// Reads the profile at `path`.
@@ -1738,6 +1743,21 @@ mod tests {
         );
         assert!(text.contains("gate = 2.5\n") && text.contains("comp = 10\n"));
         assert_eq!(parse(&text), Ok(spec), "{text}");
+    }
+
+    #[test]
+    fn a_backup_is_optional_and_survives_a_save() {
+        let text = "[[bus]]\nname = \"A1\"\ndevice = \"x\"\nbackup = \"y\" # the headset\n\
+                    [[input]]\ndevice = \"m\"\nbuses = [\"A1\"]\n";
+        let mut spec = parse(text).expect("a backup");
+        assert_eq!(spec.buses[0].backup.as_deref(), Some("y"));
+        assert_eq!(parse(TWO_BUSES).expect("none").buses[0].backup, None);
+        assert_eq!(parse(&render(&spec)).expect("rendered"), spec);
+        spec.buses[0].gain_db = -3.0;
+        let kept = merged(text, &spec).expect("the same route");
+        assert!(kept.contains("backup = \"y\" # the headset"), "{kept}");
+        assert_eq!(parse(&kept).expect("merged"), spec);
+        assert!(error(&text.replace("\"y\"", "\"X\"")).contains("is the device of bus A1"));
     }
 
     #[test]

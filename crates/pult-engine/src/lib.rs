@@ -56,7 +56,7 @@ use process::PROCESS_CHANNELS;
 pub use process::program_names;
 pub use record::{LOOPBACK_PREFIX, Recording, record};
 pub use roundtrip::{RoundTrip, RoundTripSpec, SHORTEST_GAP_MS, roundtrip};
-use slot::{Feed, Health, InputFeed, Slot, Source, fault_recorder};
+use slot::{Feed, Health, InputFeed, Probe, Slot, Source, Verdict, fault_recorder};
 
 /// Whether this process has the rights of an administrator (`pult install` refuses them).
 #[cfg(windows)]
@@ -475,6 +475,8 @@ pub struct BusSpec {
     pub name: String,
     /// Output device name, or a unique part of it.
     pub device: String,
+    /// The output it plays on while `device` is gone, or a unique part of its name.
+    pub backup: Option<String>,
     /// What an interface calls it instead of its short name.
     pub label: Option<String>,
     /// Gain of the mix in dB.
@@ -513,6 +515,7 @@ impl BusSpec {
         Self {
             name: name.into(),
             device: device.into(),
+            backup: None,
             label: None,
             gain_db: 0.0,
             muted: false,
@@ -657,6 +660,21 @@ impl RouteSpec {
             }
         }
         for bus in &self.buses {
+            if let Some(backup) = &bus.backup {
+                if backup.trim().is_empty() {
+                    return invalid(format!("bus {}: backup must not be empty", bus.name));
+                }
+                if let Some(other) = self
+                    .buses
+                    .iter()
+                    .find(|other| other.device.eq_ignore_ascii_case(backup))
+                {
+                    return invalid(format!(
+                        "bus {}: its backup \"{backup}\" is the device of bus {}",
+                        bus.name, other.name
+                    ));
+                }
+            }
             for change in bus.limit.levels() {
                 if let Err(why) = change.checked() {
                     return invalid(format!("bus {}: {why}", bus.name));
@@ -835,6 +853,13 @@ pub enum Change {
         /// The input or bus, with the device's name now.
         label: String,
     },
+    /// The bus plays on its backup device until its own is back.
+    Backup {
+        /// The bus, with the name of its own device.
+        label: String,
+        /// The backup's name.
+        device: String,
+    },
     /// The device's callback thread has no realtime priority: Windows refused it, and pult
     /// cannot ask for it elsewhere yet. It plays, but heavy load (a build on every core) can make
     /// it drop out.
@@ -855,6 +880,9 @@ impl fmt::Display for Change {
                 write!(f, "{label} is there but does not open yet: {reason}")
             }
             Self::Back { label } => write!(f, "{label} is back"),
+            Self::Backup { label, device } => {
+                write!(f, "{label}: {device} plays instead until it is back")
+            }
             Self::Slow { label } => write!(
                 f,
                 "{label} plays without realtime priority ({NO_REALTIME}); under heavy load it \
@@ -946,29 +974,9 @@ impl Running {
             .all(|bus| bus.handle.stats.left.load(Ordering::Acquire))
     }
 
-    /// Fades out and waits until the silence has reached the devices: first for the fade (the
-    /// callbacks of the buses do it), then for what the devices still hold of the sound before it.
+    /// Fades every bus out and waits until the silence has reached the devices.
     fn leave(&self) {
-        if !self.buses.iter().any(|bus| bus.present) {
-            return;
-        }
-        self.fade_out();
-        let asked = Instant::now();
-        while !self.faded_out() && asked.elapsed() < LEAVE_WAIT {
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        let held_ms = self
-            .buses
-            .iter()
-            .filter(|bus| bus.present)
-            .map(|bus| {
-                let known = bus.handle.stats.device_latency.get();
-                known.unwrap_or(LEAVE_UNKNOWN_MS)
-            })
-            .fold(0.0_f32, f32::max);
-        // A device that reports nonsense (NaN, a negative time) waits the margin alone.
-        let wait_ms = (held_ms.max(0.0) + LEAVE_MARGIN_MS).min(LEAVE_MOST_MS);
-        std::thread::sleep(Duration::from_secs_f32(wait_ms / 1000.0));
+        leave_buses(&self.buses);
     }
 
     /// Glitches the devices reported (buffer under- or overruns inside the audio system).
@@ -996,12 +1004,18 @@ impl Running {
                 });
             }
             if let Some(reason) = self.slots[index].trouble(now) {
+                let own = !self.slots[index].on_backup;
                 self.slots[index].close(now);
                 self.mark(index, false);
                 changes.push(Change::Lost {
                     label: self.label(index),
                     reason: readable(&reason),
                 });
+                // The backup takes over at once. A lost backup waits for the next look, which
+                // starts with the bus's own device.
+                if own && let Some(Ok(change)) = self.take_backup(index) {
+                    changes.push(change);
+                }
             } else if self.slots[index].retry_due(now) {
                 match self.reopen(index) {
                     Ok(()) => {
@@ -1010,25 +1024,129 @@ impl Running {
                             label: self.label(index),
                         });
                     }
-                    // Not plugged in yet: nothing worth a line every second.
-                    Err(Error::Select {
-                        source: SelectError::NotFound { .. },
-                        ..
-                    }) => {}
-                    Err(err) => {
-                        let reason = readable(&err.to_string());
-                        if self.slots[index].refused.as_ref() != Some(&reason) {
-                            self.slots[index].refused = Some(reason.clone());
-                            changes.push(Change::Refused {
-                                label: self.label(index),
-                                reason,
-                            });
+                    Err(own) => match self.take_backup(index) {
+                        Some(Ok(change)) => changes.push(change),
+                        // The own device's reason first; its absence is none.
+                        Some(Err(backup)) if is_absent(&own) => {
+                            changes.extend(self.refuse(index, self.label(index), &backup));
                         }
-                    }
+                        _ => changes.extend(self.refuse(index, self.label(index), &own)),
+                    },
                 }
+            } else if self.slots[index].on_backup {
+                self.look_for_own(index, now, &mut changes);
             }
         }
         changes
+    }
+
+    /// The report that the device of `index` is there but does not open, once per reason; none
+    /// for a device that is not plugged in.
+    fn refuse(&mut self, index: usize, label: String, err: &Error) -> Option<Change> {
+        if is_absent(err) {
+            return None;
+        }
+        let reason = readable(&err.to_string());
+        self.slots[index]
+            .newly_refused(&reason)
+            .then_some(Change::Refused { label, reason })
+    }
+
+    /// Opens the backup device of a closed bus; `None` when it has none. The device may run at
+    /// another rate than the bus: the audio system converts then ([`at_rate`]).
+    fn take_backup(&mut self, index: usize) -> Option<Result<Change, Error>> {
+        let wanted = self.slots[index].backup.clone()?;
+        Some(self.open_backup(index, &wanted))
+    }
+
+    fn open_backup(&mut self, index: usize, wanted: &str) -> Result<Change, Error> {
+        let (bus, host) = self.device_bus(index)?;
+        let (device, name, config) = find_device(host, Role::Output, wanted)?;
+        // Another bus plays there, or will when its device is back.
+        let others = self.slots[self.inputs.len()..].iter().zip(&self.buses);
+        for (other, (slot, running)) in others.enumerate() {
+            if other != bus && (slot.own_name == name || (running.present && slot.name == name)) {
+                return Err(Error::InvalidRoute(format!(
+                    "its backup {name} belongs to bus {}",
+                    running.name
+                )));
+            }
+        }
+        let config = at_rate(&device, &name, config, self.buses[bus].sample_rate)?;
+        let source = Source::Device {
+            device: &device,
+            config: &config,
+        };
+        self.slots[index].on_backup = true;
+        if let Err(err) = self.slots[index].open(&source, &self.xruns) {
+            self.slots[index].on_backup = false;
+            return Err(err);
+        }
+        self.mark(index, true);
+        Ok(Change::Backup {
+            label: self.own_label(index),
+            device: name,
+        })
+    }
+
+    /// While the backup of a bus plays: looks for the bus's own device, lets it play silence for
+    /// [`slot::PROOF`] and changes back to it when it did so without a fault.
+    fn look_for_own(&mut self, index: usize, now: Instant, changes: &mut Vec<Change>) {
+        if let Some(probe) = &mut self.slots[index].probe {
+            match probe.trial.verdict(now) {
+                Verdict::Wait => {}
+                Verdict::Good => self.back_to_own(index, changes),
+                // Gone again; the backup plays on, nothing was heard of it.
+                Verdict::Bad(_) => self.slots[index].probe = None,
+            }
+        } else if self.slots[index].own_due(now) {
+            match self.probe_own(index) {
+                Ok(probe) => self.slots[index].probe = Some(probe),
+                Err(err) => changes.extend(self.refuse(index, self.own_label(index), &err)),
+            }
+        }
+    }
+
+    fn probe_own(&self, index: usize) -> Result<Probe, Error> {
+        let (bus, host) = self.device_bus(index)?;
+        let (device, name, config) = find_device(host, Role::Output, &self.slots[index].wanted)?;
+        require_rate(&name, &config, self.buses[bus].sample_rate)?;
+        Probe::open(&device, &config)
+    }
+
+    /// Fades the backup out and opens the bus's own device; the bus fades in there.
+    fn back_to_own(&mut self, index: usize, changes: &mut Vec<Change>) {
+        let bus = index - self.inputs.len();
+        leave_buses(std::slice::from_ref(&self.buses[bus]));
+        self.slots[index].close(Instant::now());
+        let leaving = &self.buses[bus].handle.controls.leaving;
+        leaving.store(false, Ordering::Release);
+        match self.reopen(index) {
+            Ok(()) => {
+                self.mark(index, true);
+                changes.push(Change::Back {
+                    label: self.label(index),
+                });
+            }
+            Err(err) => {
+                let own = self.own_label(index);
+                match self.take_backup(index) {
+                    Some(Ok(change)) => changes.push(change),
+                    _ => self.mark(index, false),
+                }
+                changes.extend(self.refuse(index, own, &err));
+            }
+        }
+    }
+
+    /// The bus behind the slot `index` and the audio system its device is on.
+    fn device_bus(&self, index: usize) -> Result<(usize, &cpal::Host), Error> {
+        match (index.checked_sub(self.inputs.len()), &self.host) {
+            (Some(bus), Some(host)) => Ok((bus, host)),
+            _ => Err(Error::InvalidRoute(
+                "a route without devices opens none".to_owned(),
+            )),
+        }
     }
 
     /// Looks for the device of a closed slot and opens it, if it still runs at the rate its
@@ -1055,13 +1173,7 @@ impl Running {
             ));
         };
         let (device, name, config) = find_device(host, slot.role, &slot.wanted)?;
-        if config.sample_rate() != expected {
-            return Err(Error::RateChanged {
-                device: name,
-                rate: config.sample_rate(),
-                expected,
-            });
-        }
+        require_rate(&name, &config, expected)?;
         let source = Source::Device {
             device: &device,
             config: &config,
@@ -1097,6 +1209,99 @@ impl Running {
             Some(bus) => format!("{} {}", self.buses[bus].name, self.buses[bus].device),
         }
     }
+
+    /// Like [`Self::label`], but always with the bus's own device, also while its backup plays.
+    fn own_label(&self, index: usize) -> String {
+        match index.checked_sub(self.inputs.len()) {
+            None => self.label(index),
+            Some(bus) => format!("{} {}", self.buses[bus].name, self.slots[index].own_name),
+        }
+    }
+}
+
+/// Fades `buses` out and waits until the silence has reached their devices: first for the fade
+/// (the callbacks of the buses do it), then for what the devices still hold of the sound before
+/// it.
+fn leave_buses(buses: &[RunningBus]) {
+    let playing = || buses.iter().filter(|bus| bus.present);
+    if playing().next().is_none() {
+        return;
+    }
+    for bus in buses {
+        bus.handle.controls.leaving.store(true, Ordering::Release);
+    }
+    let asked = Instant::now();
+    while !playing().all(|bus| bus.handle.stats.left.load(Ordering::Acquire))
+        && asked.elapsed() < LEAVE_WAIT
+    {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let held_ms = playing()
+        .map(|bus| {
+            let known = bus.handle.stats.device_latency.get();
+            known.unwrap_or(LEAVE_UNKNOWN_MS)
+        })
+        .fold(0.0_f32, f32::max);
+    // A device that reports nonsense (NaN, a negative time) waits the margin alone.
+    let wait_ms = (held_ms.max(0.0) + LEAVE_MARGIN_MS).min(LEAVE_MOST_MS);
+    std::thread::sleep(Duration::from_secs_f32(wait_ms / 1000.0));
+}
+
+/// Whether `err` only says that the device is not plugged in: nothing worth a line every second.
+fn is_absent(err: &Error) -> bool {
+    matches!(
+        err,
+        Error::Select {
+            source: SelectError::NotFound { .. },
+            ..
+        }
+    )
+}
+
+/// Refuses a device whose rate is not the one its buffers were made for.
+fn require_rate(name: &str, config: &SupportedStreamConfig, expected: u32) -> Result<(), Error> {
+    if config.sample_rate() == expected {
+        return Ok(());
+    }
+    Err(Error::RateChanged {
+        device: name.to_owned(),
+        rate: config.sample_rate(),
+        expected,
+    })
+}
+
+/// `config` of the output `device` at `rate`. In shared mode Windows converts an output stream
+/// of any common rate to the device's; elsewhere the device has to offer the rate itself.
+fn at_rate(
+    device: &Device,
+    name: &str,
+    config: SupportedStreamConfig,
+    rate: u32,
+) -> Result<SupportedStreamConfig, Error> {
+    if config.sample_rate() == rate {
+        return Ok(config);
+    }
+    let offered = device
+        .supported_output_configs()
+        .map_err(audio(format!("reading the formats of {name}")))?;
+    pick_rate(offered, &config, rate).ok_or_else(|| Error::RateChanged {
+        device: name.to_owned(),
+        rate: config.sample_rate(),
+        expected: rate,
+    })
+}
+
+/// The first of `offered` with the channels and the format of `config` that runs at `rate`.
+fn pick_rate(
+    offered: impl Iterator<Item = cpal::SupportedStreamConfigRange>,
+    config: &SupportedStreamConfig,
+    rate: u32,
+) -> Option<SupportedStreamConfig> {
+    offered
+        .filter(|range| {
+            range.channels() == config.channels() && range.sample_format() == config.sample_format()
+        })
+        .find_map(|range| range.try_with_sample_rate(rate))
 }
 
 /// Windows cannot put the audio client's own error codes into words (`FormatMessageW()`
@@ -1514,12 +1719,9 @@ pub fn start(spec: &RouteSpec) -> Result<Running, Error> {
             Err(_) => None,
         };
         set_up_bus(&handle, bus);
-        slots.push(Slot::new(
-            Role::Output,
-            &bus.device,
-            Feed::Bus(Box::new(mixer)),
-            now,
-        ));
+        let mut slot = Slot::new(Role::Output, &bus.device, Feed::Bus(Box::new(mixer)), now);
+        slot.backup.clone_from(&bus.backup);
+        slots.push(slot);
         opening.push(Opening::Device(found.device, found.config));
         buses.push(RunningBus {
             name: bus.name.clone(),
@@ -1615,6 +1817,14 @@ mod tests {
             label: "[1] CABLE Output".into(),
         };
         assert_eq!(back.to_string(), "[1] CABLE Output is back");
+        let backup = Change::Backup {
+            label: "A1 Focusrite".into(),
+            device: "Headset".into(),
+        };
+        assert_eq!(
+            backup.to_string(),
+            "A1 Focusrite: Headset plays instead until it is back"
+        );
         let slow = Change::Slow {
             label: "A1 Focusrite".into(),
         };
@@ -1634,6 +1844,94 @@ mod tests {
             expected: 2,
         };
         assert!(layout.to_string().contains("1 channels instead of 2"));
+    }
+
+    #[test]
+    fn a_backup_at_another_rate_is_opened_at_the_rate_of_the_bus() {
+        use cpal::{SampleFormat, SupportedBufferSize, SupportedStreamConfigRange};
+        let range = |channels, rate, format| {
+            SupportedStreamConfigRange::new(
+                channels,
+                rate,
+                rate,
+                SupportedBufferSize::Unknown,
+                format,
+            )
+        };
+        let offered = [
+            range(1, 48_000, SampleFormat::F32),
+            range(2, 48_000, SampleFormat::I16),
+            range(2, 44_100, SampleFormat::F32),
+            range(2, 48_000, SampleFormat::F32),
+        ];
+        let own =
+            SupportedStreamConfig::new(2, 44_100, SupportedBufferSize::Unknown, SampleFormat::F32);
+        let picked = pick_rate(offered.into_iter(), &own, 48_000).expect("it is offered");
+        assert_eq!(
+            (
+                picked.channels(),
+                picked.sample_rate(),
+                picked.sample_format()
+            ),
+            (2, 48_000, SampleFormat::F32)
+        );
+        assert!(pick_rate(offered.into_iter(), &own, 96_000).is_none());
+    }
+
+    #[test]
+    fn a_backup_is_no_device_of_another_bus() {
+        let mut spec = route(vec![InputSpec::new("in", 0.0, vec![0])], 2);
+        spec.buses[0].backup = Some("headset".into());
+        assert!(spec.validate().is_ok());
+        for (backup, why) in [
+            (" ", "bus A1: backup must not be empty"),
+            ("OUT 2", "is the device of bus A2"),
+            ("out 1", "is the device of bus A1"),
+        ] {
+            spec.buses[0].backup = Some(backup.into());
+            assert!(invalid(&spec).contains(why), "{backup}");
+        }
+    }
+
+    /// The whole way with real streams: the own device fails, the backup takes over, the own one
+    /// proves itself and gets the bus back. Plays silence on the two outputs a measuring run may
+    /// use.
+    #[test]
+    #[ignore = "needs Voicemeeter In 4 and In 5"]
+    fn a_bus_goes_to_its_backup_and_back() {
+        let program = std::env::current_exe().expect("this program");
+        let program = program.file_name().expect("a name").to_string_lossy();
+        let mut input = InputSpec::new(program, 0.0, vec![0]);
+        input.kind = InputKind::Process;
+        let mut spec = route(vec![input], 1);
+        spec.buses[0].device = "Voicemeeter In 4".into();
+        spec.buses[0].backup = Some("Voicemeeter In 5".into());
+        let mut running = start(&spec).expect("the route starts");
+        let mut told = Vec::new();
+        let mut run = |running: &mut Running, time: Duration| {
+            let end = Instant::now() + time;
+            while Instant::now() < end {
+                for change in running.supervise() {
+                    println!("{change}");
+                    told.push(change);
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            std::mem::take(&mut told)
+        };
+        run(&mut running, Duration::from_secs(1));
+        running.slots[1].lose();
+        let lost = run(&mut running, Duration::from_secs(1));
+        assert!(
+            matches!(lost[..], [Change::Lost { .. }, Change::Backup { .. }]),
+            "{lost:?}"
+        );
+        assert!(running.buses[0].present);
+        assert!(running.buses[0].device.contains("In 5"));
+        let back = run(&mut running, slot::PROOF + Duration::from_secs(2));
+        assert!(matches!(back[..], [Change::Back { .. }]), "{back:?}");
+        assert!(running.buses[0].device.contains("In 4"));
+        assert_eq!(running.buses[0].outages, 1);
     }
 
     #[test]

@@ -33,6 +33,11 @@ pub(crate) const RETRY_EVERY: Duration = Duration::from_secs(1);
 /// The least time between two looks for a lost device that the device alarm brings forward.
 pub(crate) const EARLY_GAP: Duration = Duration::from_millis(100);
 
+/// How long a bus's own device has to play silence without a fault before its backup hands the
+/// sound back: a device that comes and goes (after standby, a loose plug) must not take the bus
+/// with it each time.
+pub(crate) const PROOF: Duration = Duration::from_secs(3);
+
 /// How long a dropped stream may take to hand its feed back. Dropping a stream joins its
 /// callback thread, so the feed is normally there at once.
 const RECLAIM_TIMEOUT: Duration = Duration::from_secs(1);
@@ -206,6 +211,79 @@ impl Watch {
     }
 }
 
+/// What a [`Trial`] says of a device so far.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Verdict {
+    /// Too early to say.
+    Wait,
+    /// It called back for [`PROOF`] without a fault.
+    Good,
+    /// It failed.
+    Bad(String),
+}
+
+/// Watches the callbacks of a stream that is on trial.
+#[derive(Debug)]
+pub(crate) struct Trial {
+    health: Arc<Health>,
+    watch: Watch,
+    since: Instant,
+}
+
+impl Trial {
+    fn new(health: Arc<Health>, now: Instant) -> Self {
+        Self {
+            health,
+            watch: Watch::new(now),
+            since: now,
+        }
+    }
+
+    /// What the stream has shown up to `now`.
+    pub(crate) fn verdict(&mut self, now: Instant) -> Verdict {
+        if let Some(fatal) = self.health.fatal() {
+            return Verdict::Bad(fatal);
+        }
+        if self.watch.stalled(self.health.beats.get(), now) {
+            return Verdict::Bad(format!("no audio from it for {} s", STALL_AFTER.as_secs()));
+        }
+        if now.saturating_duration_since(self.since) >= PROOF {
+            return Verdict::Good;
+        }
+        Verdict::Wait
+    }
+}
+
+/// A silent stream on the own device of a bus that plays on its backup: whether the device can
+/// be trusted again, found out without touching what is heard.
+pub(crate) struct Probe {
+    _stream: cpal::Stream,
+    pub(crate) trial: Trial,
+}
+
+impl Probe {
+    /// Opens `device` and plays silence on it.
+    pub(crate) fn open(device: &Device, config: &SupportedStreamConfig) -> Result<Self, Error> {
+        let health = Arc::new(Health::default());
+        let beats = Arc::clone(&health);
+        let stream = convert::build_output(
+            device,
+            config,
+            move |data| {
+                beats.beats.add(1);
+                data.fill(0.0);
+            },
+            |_| {},
+            fault_recorder(&health, &Arc::new(Counter::default())),
+        )?;
+        stream.play().map_err(audio(format!("starting {device}")))?;
+        Ok(Self {
+            _stream: stream,
+            trial: Trial::new(health, Instant::now()),
+        })
+    }
+}
+
 /// What a slot opens: a device in its shared-mode format, or a program's sound.
 pub(crate) enum Source<'a> {
     /// An input or output device.
@@ -236,6 +314,14 @@ pub(crate) struct Slot {
     pub(crate) wanted: String,
     /// The device's full name when it was last opened.
     pub(crate) name: String,
+    /// The device a bus plays on while its own is gone, as the user named it.
+    pub(crate) backup: Option<String>,
+    /// The full name of the slot's own device when it was last opened; `name` may be the backup's.
+    pub(crate) own_name: String,
+    /// Whether the stream plays on the backup.
+    pub(crate) on_backup: bool,
+    /// The own device on trial, while the backup plays.
+    pub(crate) probe: Option<Probe>,
     stream: Option<Stream>,
     /// The feed while no stream holds it.
     held: Option<Feed>,
@@ -258,6 +344,10 @@ impl Slot {
             role,
             wanted: wanted.to_owned(),
             name: wanted.to_owned(),
+            backup: None,
+            own_name: wanted.to_owned(),
+            on_backup: false,
+            probe: None,
             stream: None,
             held: Some(feed),
             home,
@@ -334,6 +424,9 @@ impl Slot {
                 self.stream = Some(stream);
                 self.health = health;
                 self.watch = Watch::new(Instant::now());
+                if !self.on_backup {
+                    self.own_name.clone_from(&name);
+                }
                 self.name = name;
                 self.refused = None;
                 self.told_slow = false;
@@ -408,6 +501,12 @@ impl Slot {
         None
     }
 
+    /// Makes the open stream look lost, as a pulled plug does.
+    #[cfg(test)]
+    pub(crate) fn lose(&self) {
+        self.health.fail("lost on purpose".to_owned());
+    }
+
     /// Whether the open stream runs without realtime priority and nobody was told yet;
     /// true once per stream.
     pub(crate) fn newly_slow(&mut self) -> bool {
@@ -424,16 +523,18 @@ impl Slot {
         if self.stream.take().is_some() {
             self.reclaim();
         }
+        self.on_backup = false;
+        self.probe = None;
         self.next_try = now + RETRY_EVERY;
         self.refused = None;
     }
 
-    /// Brings the next look of a closed slot forward to `now` (the device alarm rang), but no
-    /// closer than [`EARLY_GAP`] to the last one: a flood of notifications (a device that keeps
-    /// changing its state) must not have the control thread enumerate devices on every tick. An
-    /// open slot is left alone.
+    /// Brings the next look of a slot without its own device forward to `now` (the device alarm
+    /// rang), but no closer than [`EARLY_GAP`] to the last one: a flood of notifications (a
+    /// device that keeps changing its state) must not have the control thread enumerate devices
+    /// on every tick. A slot that plays on its own device is left alone.
     pub(crate) fn look_now(&mut self, now: Instant) {
-        if self.stream.is_none() {
+        if self.stream.is_none() || self.on_backup {
             // The last look was RETRY_EVERY before the next one.
             let earliest = self
                 .next_try
@@ -450,6 +551,25 @@ impl Slot {
             return false;
         }
         self.next_try = now + RETRY_EVERY;
+        true
+    }
+
+    /// Whether a slot that plays on its backup should look for its own device now; if so, the
+    /// next look is [`RETRY_EVERY`] later. Not while the device is on trial.
+    pub(crate) fn own_due(&mut self, now: Instant) -> bool {
+        if !self.on_backup || self.probe.is_some() || now < self.next_try {
+            return false;
+        }
+        self.next_try = now + RETRY_EVERY;
+        true
+    }
+
+    /// Whether `reason` is a new one why the device does not open; each is told once.
+    pub(crate) fn newly_refused(&mut self, reason: &str) -> bool {
+        if self.refused.as_deref() == Some(reason) {
+            return false;
+        }
+        self.refused = Some(reason.to_owned());
         true
     }
 
@@ -514,6 +634,63 @@ mod tests {
         let late = rang + 3 * RETRY_EVERY;
         slot.look_now(rang + ms(2500));
         assert!(slot.retry_due(late));
+    }
+
+    #[test]
+    fn a_device_is_good_only_after_it_played_without_a_fault_for_long_enough() {
+        let start = Instant::now();
+        let step = Duration::from_millis(250);
+        let trial = || {
+            let health = Arc::new(Health::default());
+            (Arc::clone(&health), Trial::new(health, start))
+        };
+        // Calls back all the time: good after PROOF, not before.
+        let (health, mut good) = trial();
+        let mut now = start;
+        while now + step < start + PROOF {
+            now += step;
+            health.beats.add(1);
+            assert_eq!(good.verdict(now), Verdict::Wait);
+        }
+        health.beats.add(1);
+        assert_eq!(good.verdict(start + PROOF), Verdict::Good);
+        // Is there but never calls back.
+        let (_health, mut dead) = trial();
+        assert_eq!(dead.verdict(start + step), Verdict::Wait);
+        assert!(matches!(dead.verdict(start + STALL_AFTER), Verdict::Bad(_)));
+        // Goes again while on trial.
+        let (health, mut gone) = trial();
+        health.beats.add(1);
+        assert_eq!(gone.verdict(start + step), Verdict::Wait);
+        health.fail("device not available".to_owned());
+        assert_eq!(
+            gone.verdict(start + PROOF),
+            Verdict::Bad("device not available".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_slot_on_its_backup_keeps_looking_for_its_own_device() {
+        let now = Instant::now();
+        let (mixer, _handle) = Mixer::new(Vec::new(), 2);
+        let mut slot = Slot::new(Role::Output, "speakers", Feed::Bus(Box::new(mixer)), now);
+        assert!(!slot.own_due(now), "it is not on its backup");
+        slot.on_backup = true;
+        assert!(slot.own_due(now));
+        assert!(!slot.own_due(now + EARLY_GAP));
+        // The alarm brings the look forward here too.
+        slot.look_now(now + EARLY_GAP);
+        assert!(slot.own_due(now + EARLY_GAP));
+        // One line per reason, not one per second.
+        assert!(slot.newly_refused("in use"));
+        assert!(!slot.newly_refused("in use"));
+        assert!(slot.newly_refused("another rate"));
+        slot.close(now);
+        assert!(!slot.on_backup);
+        assert!(
+            slot.newly_refused("another rate"),
+            "told again after a loss"
+        );
     }
 
     #[test]

@@ -115,6 +115,22 @@ Verschwindet ein Gerät während des Laufs (USB gezogen, in Windows deaktiviert,
 - Auch ein Gerät, das ohne Fehlermeldung einfach keine Daten mehr liefert, gilt nach zwei Sekunden als weg.
 - Beim Start müssen alle Geräte da sein; fehlt eines, startet pult nicht.
 
+**Ersatzgerät:** Steht im Profil am Bus ein `backup = "…"`, spielt der Bus dort weiter, solange sein Gerät weg ist:
+
+```
+0:41:07 A1 Lautsprecher (2- Focusrite USB Audio) is gone (…); the rest plays on, it is taken back when it returns
+0:41:07 A1 Lautsprecher (2- Focusrite USB Audio): Lautsprecher (Realtek) plays instead until it is back
+0:41:34 A1 Lautsprecher (3- Focusrite USB Audio) is back
+```
+
+- Ist das Gerät wieder da, spielt pult darauf erst drei Sekunden lang Stille. Läuft das ohne Fehler durch, blendet der Bus
+  auf dem Ersatz aus und auf dem eigenen Gerät wieder ein. So springt er nicht hin und her, wenn das Gerät nach dem
+  Ruhezustand noch einmal verschwindet. Beim Wechsel ist der Bus kurz still.
+- Das Ersatzgerät darf eine andere Kanalzahl haben und unter Windows auch eine andere übliche Abtastrate, Windows rechnet
+  dann um. Auf anderen Systemen muss das Gerät die Rate des Busses selbst anbieten.
+- Das Ersatzgerät darf nicht das Gerät eines anderen Busses sein, und beim Start muss weiterhin das eigene Gerät da sein.
+- Lautstärke, EQ und Limiter des Busses gelten auf dem Ersatz unverändert: vorher prüfen, ob er dort nicht zu laut ist.
+
 ### Mehr Eingänge mischen
 
 Jedes `--from` ist ein Eingang, ein Gain in dB hängt mit `@` am Namen:
@@ -145,6 +161,7 @@ latency_ms = 40
 [[bus]]
 name = "A1"                # 1 bis 8 Zeichen: Buchstaben, Ziffern, - oder _
 device = "Focusrite"       # eindeutiger Teil des Gerätenamens
+backup = "Realtek"         # optional: Ersatzgerät, solange das Gerät weg ist (Abschnitt 4, Geräte ab- und anstecken)
 label = "Boxen"            # optional: so nennt ihn das Fenster
 gain_db = 0                # optional
 mute = false               # optional

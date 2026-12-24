@@ -330,7 +330,8 @@ impl Desk for EngineDesk {
                 elapsed,
                 kind: match change {
                     Change::Lost { .. } => EventKind::Lost,
-                    Change::Back { .. } => EventKind::Back,
+                    // The bus is heard again, on whichever device.
+                    Change::Back { .. } | Change::Backup { .. } => EventKind::Back,
                     Change::Refused { .. } => EventKind::Refused,
                     Change::Slow { .. } => EventKind::Slow,
                 },

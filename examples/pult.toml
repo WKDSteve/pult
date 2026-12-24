@@ -9,6 +9,8 @@ latency_ms = 40
 [[bus]]
 name = "A1"
 device = "Focusrite"
+# While that device is gone (unplugged, say) the bus plays on this one; remove the # to use it.
+# backup = "Kopfhörer"
 
 # Its limiter is on from the start and keeps what leaves the bus below -0.3 dB, and the sound
 # leaves 1 ms later for it. Remove the # to change that.
