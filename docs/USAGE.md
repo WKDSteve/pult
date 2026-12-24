@@ -144,7 +144,12 @@ Damit kommen auch die Eingänge des Scarlett (Mikrofon, Gitarre) über die Boxen
 
 ### Latenz und Aussetzer
 
-`--latency-ms` legt fest, wie viel pult je Eingang puffert. Der Standard sind 40 ms; gemessen auf dem Entwicklungsrechner: eine Minute über VB-CABLE ohne Aussetzer und ohne Korrektur. Knackt es oder zählt `out` hoch, den Wert erhöhen (`--latency-ms 80`). Kleinere Werte machen Videos lippensynchroner, die Regelung muss dann aber öfter eingreifen.
+`--latency-ms` legt fest, wie viel pult je Eingang puffert. Der Standard sind 40 ms; gemessen auf dem Entwicklungsrechner: eine Minute über VB-CABLE ohne Aussetzer und ohne Korrektur. Knackt es oder zählt `out` hoch, den Wert erhöhen (`--latency-ms 80`). Kleinere Werte machen Videos lippensynchroner; die Regelung greift dann schneller ein, und die Tonhöhe schwankt dabei etwas stärker (bei 20 ms höchstens rund 2 Cent, bei 10 ms rund 4).
+
+`--input-latency-ms` setzt den Wert nur für den Eingang des `--from` davor, im Profil `latency_ms` am Eingang: das Mikrofon kurz, ein Programm lang. Zum Beispiel `--from "Mikrofon" --input-latency-ms 15 --from "CABLE Output" --to "Focusrite"`. Zwei Dinge dabei:
+
+- Der Wert muss größer sein als die Blöcke, in denen die Geräte liefern und abholen, unter Windows meist 10 ms. Darunter setzt der Ton immer wieder aus.
+- Zwei Eingänge mit verschiedenen Werten sind auf dem Bus gegeneinander versetzt, um den Unterschied der beiden. Für Eingänge, die dasselbe aufnehmen, also denselben Wert nehmen.
 
 ### Was man nicht tun sollte
 
@@ -188,6 +193,7 @@ gain_db = -6
 device = "CABLE Output"
 buses = ["A1", "A2"]       # die Matrix: auf welche Busse dieser Eingang geht
 label = "Musik"            # optional: so nennt ihn das Fenster statt des Gerätenamens
+latency_ms = 60            # optional: Puffer nur dieses Eingangs, sonst gilt der Wert oben (Abschnitt 4, Latenz)
 gain_db = 0                # optional, -96 bis 24
 pan = 0                    # optional, -1 links bis 1 rechts
 gate = 0                   # optional, 0 (aus) bis 10: unter einem Pegel still
@@ -407,7 +413,7 @@ pult run --profile meinprofil.toml --log abend.csv
 - **Tippfehler:** Unbekannte Schlüssel, Werte außerhalb der Bereiche und Busse, die es nicht gibt, sind Fehler mit
   Zeilenangabe; pult startet dann nicht.
 
-`--profile` lässt sich nicht mit `--from`, `--to` oder `--latency-ms` kombinieren.
+`--profile` lässt sich nicht mit `--from`, `--to`, `--latency-ms` oder `--input-latency-ms` kombinieren.
 
 ### Szenen
 

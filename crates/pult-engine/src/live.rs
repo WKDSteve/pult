@@ -971,6 +971,9 @@ impl Running {
             if spec.limit_on {
                 let _ = write!(line, "  limit {:.1} dB", spec.limit_db);
             }
+            if let Some(ms) = spec.latency_ms {
+                let _ = write!(line, "  latency {ms} ms");
+            }
             if spec.talkback {
                 line.push_str(if self.talk {
                     "  talkback (open)"

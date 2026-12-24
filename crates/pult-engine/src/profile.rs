@@ -49,6 +49,7 @@
 //! device = "CABLE Output"
 //! buses = ["A1"]               # the matrix: which buses this input feeds
 //! label = "Musik"              # optional, what the window calls it
+//! latency_ms = 20              # optional, its own buffering instead of the route's
 //! gain_db = -3                 # optional
 //! pan = 0                      # optional, -1 left to 1 right
 //! gate = 0                     # optional, 0 (off) to 10: quiet below a level
@@ -261,6 +262,7 @@ struct InputEntry {
     process: Option<String>,
     buses: Vec<String>,
     label: Option<String>,
+    latency_ms: Option<u32>,
     #[serde(default)]
     gain_db: f32,
     #[serde(default)]
@@ -615,6 +617,18 @@ fn scene(entry: SceneEntry, count: usize, buses: &[BusSpec]) -> Result<SceneSpec
     })
 }
 
+/// Refuses a buffering outside [`LATENCY_MS`].
+fn check_latency(ms: u32) -> Result<(), String> {
+    if LATENCY_MS.contains(&ms) {
+        return Ok(());
+    }
+    Err(format!(
+        "latency_ms must be {} to {}, not {ms}",
+        LATENCY_MS.start(),
+        LATENCY_MS.end()
+    ))
+}
+
 /// The inputs of a profile, checked, with the buses they feed as indices into `buses`.
 fn inputs(entries: Vec<InputEntry>, buses: &[BusSpec]) -> Result<Vec<InputSpec>, ProfileError> {
     let mut inputs = Vec::with_capacity(entries.len());
@@ -635,6 +649,9 @@ fn inputs(entries: Vec<InputEntry>, buses: &[BusSpec]) -> Result<Vec<InputSpec>,
         let what = format!("input \"{name}\"");
         check_gain(&what, entry.gain_db)?;
         check_label(&what, entry.label.as_ref())?;
+        if let Some(ms) = entry.latency_ms {
+            check_latency(ms).map_err(|why| ProfileError(format!("{what}: {why}")))?;
+        }
         check_pan(&what, entry.pan)?;
         for (key, amount) in [("gate", entry.gate), ("comp", entry.comp)] {
             pult_core::view::check_amount(key, amount)
@@ -667,6 +684,7 @@ fn inputs(entries: Vec<InputEntry>, buses: &[BusSpec]) -> Result<Vec<InputSpec>,
             device: name,
             kind,
             label: entry.label,
+            latency_ms: entry.latency_ms,
             gain_db: entry.gain_db,
             pan: entry.pan,
             gate: entry.gate,
@@ -804,13 +822,7 @@ fn valid_bus_name(name: &str) -> bool {
 pub fn parse(text: &str) -> Result<RouteSpec, ProfileError> {
     let file: File = toml::from_str(text).map_err(|e| ProfileError(e.to_string()))?;
     let latency_ms = file.latency_ms.unwrap_or(DEFAULT_LATENCY_MS);
-    if !LATENCY_MS.contains(&latency_ms) {
-        return fail(format!(
-            "latency_ms must be {} to {}, not {latency_ms}",
-            LATENCY_MS.start(),
-            LATENCY_MS.end()
-        ));
-    }
+    check_latency(latency_ms).map_err(ProfileError)?;
 
     let buses = buses(file.bus)?;
 
@@ -1053,6 +1065,9 @@ fn render_input(text: &mut String, spec: &RouteSpec, input: &InputSpec) {
         input.gain_db,
         input.pan,
     );
+    if let Some(ms) = input.latency_ms {
+        let _ = writeln!(text, "latency_ms = {ms}");
+    }
     // Only when they are on: most inputs have neither.
     for (key, amount) in [("gate", input.gate), ("comp", input.comp)] {
         if amount > 0.0 {
@@ -1424,6 +1439,15 @@ fn merged(existing: &str, spec: &RouteSpec) -> Option<String> {
             set(table, "buses", Array::from_iter(routed).into());
         }
         set_text(table, "label", input.label.as_ref());
+        match input.latency_ms.map(i64::from) {
+            Some(ms) if table.get("latency_ms").and_then(Item::as_integer) != Some(ms) => {
+                set(table, "latency_ms", ms.into());
+            }
+            Some(_) => {}
+            None => {
+                table.remove("latency_ms");
+            }
+        }
         set_number(table, "gain_db", input.gain_db);
         set_number(table, "pan", input.pan);
         set_number(table, "gate", input.gate);
@@ -1758,6 +1782,35 @@ mod tests {
         assert!(kept.contains("backup = \"y\" # the headset"), "{kept}");
         assert_eq!(parse(&kept).expect("merged"), spec);
         assert!(error(&text.replace("\"y\"", "\"X\"")).contains("is the device of bus A1"));
+    }
+
+    #[test]
+    fn an_input_may_have_its_own_latency_and_a_save_keeps_it() {
+        let text = "latency_ms = 60\n[[bus]]\nname = \"A1\"\ndevice = \"x\"\n\
+                    [[input]]\ndevice = \"mic\"\nbuses = [\"A1\"]\nlatency_ms = 15 # short\n\
+                    [[input]]\ndevice = \"cable\"\nbuses = [\"A1\"]\n";
+        let mut spec = parse(text).expect("a latency of its own");
+        assert_eq!(spec.latency_ms, 60);
+        assert_eq!(spec.inputs[0].latency_ms, Some(15));
+        assert_eq!(spec.inputs[1].latency_ms, None);
+        assert_eq!(parse(&render(&spec)).expect("rendered"), spec);
+        spec.inputs[0].gain_db = -3.0;
+        let kept = merged(text, &spec).expect("the same route");
+        assert!(kept.contains("latency_ms = 15 # short"), "{kept}");
+        assert_eq!(parse(&kept).expect("merged"), spec);
+        spec.inputs[0].latency_ms = None;
+        spec.inputs[1].latency_ms = Some(80);
+        let changed = merged(text, &spec).expect("the same route");
+        assert_eq!(parse(&changed).expect("merged"), spec);
+        for ms in ["0", "2001"] {
+            let why = error(&text.replace("= 15", &format!("= {ms}")));
+            assert!(
+                why.contains(&format!(
+                    "input \"mic\": latency_ms must be 1 to 2000, not {ms}"
+                )),
+                "{why}"
+            );
+        }
     }
 
     #[test]

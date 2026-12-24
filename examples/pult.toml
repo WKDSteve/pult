@@ -54,6 +54,9 @@ device = "Analogue 1 + 2"
 buses = ["A1"]
 gain_db = -6
 mute = true
+# Buffering of this input alone, instead of the value at the top: short for a microphone you hear
+# yourself on. Not below the blocks of the devices, on Windows mostly 10 ms.
+# latency_ms = 20
 # A gate keeps it quiet between words, a compressor evens out its level and makes it louder:
 # one knob each, 0 (off) to 10. Remove the # to try.
 # gate = 3

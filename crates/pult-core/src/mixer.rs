@@ -58,8 +58,29 @@ const MAX_CHUNK: usize = 1024;
 /// two long runs settled: fast enough that a clock jumping by 1500 ppm settles at about
 /// 22 ms, below the skip threshold (three times the band, 30 ms at 40 ms latency), so it is
 /// steered and learned rather than skipped; slow enough that an error up to that threshold
-/// asks for at most 2000 ppm, about three cents, and only for seconds.
+/// asks for at most 2000 ppm, about three cents, and only for seconds. These figures hold from
+/// [`STEER_TARGET`] on; below it the time shrinks with the target ([`steer_seconds`]).
 const STEER_SECONDS: f64 = 15.0;
+
+/// The buffering in seconds that [`STEER_SECONDS`] is tuned for.
+const STEER_TARGET: f64 = 0.040;
+
+/// The shortest steering time, as a part of [`STEER_SECONDS`]: the level the control sees is an
+/// average over about a second, and a control faster than its own measurement would swing.
+const STEER_LEAST: f64 = 0.05;
+
+/// The proportional time of the rate control for a ring that keeps `target` frames at `rate`.
+///
+/// The band and with it the skip threshold shrink with the target, but how far a clock that jumps
+/// takes the level depends on this time alone: with the time of 40 ms a target of 20 ms skipped
+/// (or ran dry) where it should steer. Scaled along, the level stays inside at any target the
+/// callbacks' own blocks fit into, and an error up to the threshold still asks for 2000 ppm at
+/// most. The price is that the sawtooth of large blocks moves the pitch more: with 10 ms blocks
+/// up to about 1100 ppm at 20 ms and 2000 ppm at 10 ms, against 600 ppm at 40 ms.
+fn steer_seconds(target: usize, rate: u32) -> f64 {
+    let part = target as f64 / f64::from(rate) / STEER_TARGET;
+    STEER_SECONDS * part.clamp(STEER_LEAST, 1.0)
+}
 
 /// The largest correction against clock drift: 0.5 %, far beyond any real clock (they differ
 /// by tens of ppm) and still far below an audible pitch change.
@@ -335,6 +356,7 @@ pub fn connect_with(
         .settling(config.settle);
     // The integral learns up to where the drift control skips a surplus; beyond is a backlog.
     let window = drift.skip_threshold() as f64 / f64::from(config.input_rate);
+    let steer = steer_seconds(config.target, config.input_rate);
     let scratch = vec![0.0; resampler.input_frames_max() * config.channels];
     let chunk_out = vec![0.0; MAX_CHUNK * config.channels];
     let open = Arc::new(AtomicBool::new(true));
@@ -356,8 +378,7 @@ pub fn connect_with(
         channels: config.channels,
         open,
         drift,
-        rate: RateControl::new(STEER_SECONDS, 4.0 * STEER_SECONDS, MAX_CORRECTION)
-            .integrating_within(window),
+        rate: RateControl::new(steer, 4.0 * steer, MAX_CORRECTION).integrating_within(window),
         resampler,
         input_rate: f64::from(config.input_rate),
         output_rate: f64::from(config.output_rate),
@@ -1812,6 +1833,62 @@ mod tests {
         assert_eq!(handle.stats.underruns.get(), 0);
         let ppm = handle.stats.correction_ppm.load();
         assert!((ppm - 1500.0).abs() < 50.0, "correction {ppm} ppm");
+    }
+
+    #[test]
+    fn follows_a_jumping_clock_at_small_targets_too() {
+        // The jump of 1500 ppm in both directions: fast fills the ring (a skip), slow drains it
+        // (a dropout). Each target with callbacks that fit into it.
+        for (ms, period) in [
+            (30, 480),
+            (20, 480),
+            (10, 480),
+            (10, 128),
+            (5, 128),
+            (3, 128),
+        ] {
+            for jump in [1500e-6, -1500e-6] {
+                let target = 48 * ms;
+                let (mut capture, input, handle) = connect(InputConfig {
+                    smoothing: 1.0 / 128.0,
+                    settle: 96_000,
+                    band: target / 4,
+                    ..config(1, target)
+                });
+                let (mut mixer, _) = Mixer::new(vec![input], 1);
+                let mut out = vec![0.0; period];
+                let mut owed = 0.0;
+                let block = vec![0.1; period];
+                // Three simulated minutes, the jump after one; blocks of the device's size.
+                for callback in 0..180 * 48_000 / period {
+                    let jumped = callback * period >= 60 * 48_000;
+                    owed += period as f64 * if jumped { 1.0 + jump } else { 1.0 };
+                    while owed >= period as f64 {
+                        owed -= period as f64;
+                        capture.push(&block);
+                    }
+                    mixer.process(&mut out);
+                }
+                let what = format!("{ms} ms, blocks of {period}, jump {jump}");
+                assert_eq!(handle.stats.resyncs.get(), 0, "{what}");
+                assert_eq!(handle.stats.underruns.get(), 0, "{what}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_steering_time_follows_the_target_up_to_forty_milliseconds() {
+        for (target, rate, seconds) in [
+            (1920, 48_000, 15.0),
+            (96_000, 48_000, 15.0),
+            (960, 48_000, 7.5),
+            (1920, 96_000, 7.5),
+            (48, 48_000, 0.75),
+            (0, 48_000, 0.75),
+        ] {
+            let got = steer_seconds(target, rate);
+            assert!((got - seconds).abs() < 1e-9, "{target} at {rate}: {got}");
+        }
     }
 
     #[test]

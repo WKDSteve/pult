@@ -20,6 +20,7 @@ mod drift_ideal;
 mod ducking;
 mod dynamic_eq;
 mod input_eq;
+mod input_latency;
 mod input_stage;
 mod loudness;
 mod mix_minus;

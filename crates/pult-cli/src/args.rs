@@ -42,8 +42,8 @@ pult - route and mix audio devices
 USAGE:
     pult devices
     pult programs
-    pult run --to <OUTPUT> --from <INPUT>[@GAIN_DB] [--from ...] [--latency-ms <MS>]
-             [--log <FILE.csv>]
+    pult run --to <OUTPUT> --from <INPUT>[@GAIN_DB] [--input-latency-ms <MS>] [--from ...]
+             [--latency-ms <MS>] [--log <FILE.csv>]
     pult run --profile <FILE.toml> [--log <FILE.csv>]
     pult tone --to <OUTPUT> [--gain-db <DB>] [--freq <HZ>]
               (a test tone: it ends at once, without a fade, and may click there)
@@ -95,7 +95,8 @@ Device names may be a unique part of the name, ignoring case (see `pult devices`
 example \"app:Spotify\" (see `pult programs`); with * or ? it is a pattern for the whole
 program name, for example \"app:discord*\" (quote it, so the shell leaves the star alone).
 GAIN_DB is a gain in dB, for example \"CABLE Output@-6\". --latency-ms is the buffering per
-input (default 40); raise it if you hear dropouts. --profile reads inputs, buses (several
+input (default 40); raise it if you hear dropouts. --input-latency-ms sets it for the input
+of the --from before it alone: short for a microphone, longer for a program. --profile reads inputs, buses (several
 outputs) and which input feeds which bus from a TOML file (see examples/pult.toml).
 --log writes a CSV row with the levels and counters every 10 s (the file is overwritten; a
 run on a file that another run has open is refused).
@@ -430,6 +431,20 @@ fn once<T>(slot: &mut Option<T>, value: T, name: &str) -> Result<(), UsageError>
     }
 }
 
+/// The value of the option `name`, a buffering in milliseconds.
+fn milliseconds(name: &str, raw: &str) -> Result<u32, UsageError> {
+    raw.parse()
+        .ok()
+        .filter(|ms| LATENCY_MS.contains(ms))
+        .ok_or_else(|| {
+            usage(format!(
+                "{name} must be {} to {}, not \"{raw}\"",
+                LATENCY_MS.start(),
+                LATENCY_MS.end()
+            ))
+        })
+}
+
 fn parse_run(mut args: impl Iterator<Item = String>) -> Result<RunSpec, UsageError> {
     let mut sources = Vec::new();
     let mut sink = None;
@@ -451,19 +466,19 @@ fn parse_run(mut args: impl Iterator<Item = String>) -> Result<RunSpec, UsageErr
                 "--profile",
             )?,
             "--latency-ms" => {
-                let raw = value("--latency-ms")?;
-                let ms = raw
-                    .parse()
-                    .ok()
-                    .filter(|ms| LATENCY_MS.contains(ms))
-                    .ok_or_else(|| {
-                        usage(format!(
-                            "--latency-ms must be {} to {}, not \"{raw}\"",
-                            LATENCY_MS.start(),
-                            LATENCY_MS.end()
-                        ))
-                    })?;
+                let ms = milliseconds("--latency-ms", &value("--latency-ms")?)?;
                 once(&mut latency_ms, ms, "--latency-ms")?;
+            }
+            "--input-latency-ms" => {
+                let ms = milliseconds("--input-latency-ms", &value("--input-latency-ms")?)?;
+                let input: &mut InputSpec = sources
+                    .last_mut()
+                    .ok_or_else(|| usage("--input-latency-ms needs a --from before it"))?;
+                once(
+                    &mut input.latency_ms,
+                    ms,
+                    "--input-latency-ms, for one input,",
+                )?;
             }
             other => return Err(usage(format!("unknown option \"{other}\""))),
         }
@@ -811,6 +826,43 @@ mod tests {
                 log: Some(PathBuf::from("abend.csv")),
             }))
         );
+    }
+
+    #[test]
+    fn an_input_latency_belongs_to_the_from_before_it() {
+        let route = inline(&[
+            "--from",
+            "mic",
+            "--input-latency-ms",
+            "10",
+            "--from",
+            "cable",
+            "--to",
+            "x",
+            "--latency-ms",
+            "80",
+        ]);
+        assert_eq!(route.latency_ms, 80);
+        assert_eq!(route.inputs[0].latency_ms, Some(10));
+        assert_eq!(route.inputs[1].latency_ms, None);
+        for wrong in [
+            &["--input-latency-ms", "10", "--from", "a", "--to", "x"][..],
+            &["--from", "a", "--input-latency-ms", "0", "--to", "x"],
+            &["--from", "a", "--to", "x", "--input-latency-ms"],
+            &["--profile", "p.toml", "--input-latency-ms", "10"],
+            &[
+                "--from",
+                "a",
+                "--input-latency-ms",
+                "9",
+                "--input-latency-ms",
+                "9",
+                "--to",
+                "x",
+            ],
+        ] {
+            assert!(run(wrong).is_err(), "{wrong:?}");
+        }
     }
 
     #[test]

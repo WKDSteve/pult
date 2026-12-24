@@ -118,7 +118,8 @@ Der ganze Zustand als JSON. `503 not_ready`, bis der Besitzer der Route das erst
   liest sich dann als 0.
 - Was den Ton eines Busses aufhält, steht in drei Zahlen, alle in Millisekunden. `rings` nennt je Eingang, der auf den
   Bus geht (`input` zählt ab 1 wie in den Adressen), was im Ring zwischen beiden wartet, gemittelt; im Gleichgewicht
-  ist das `latency_ms` des Profils. `latency_ms` am Bus ist, was der Bus selbst dazulegt: die Vorschau des Limiters,
+  ist das `latency_ms` des Eingangs, sonst das des Profils. `latency_ms` am Bus ist, was der Bus selbst dazulegt: die
+  Vorschau des Limiters,
   solange er an ist, plus `delay_ms`. `device_latency_ms` ist, was das Ausgabegerät meldet: die Zeit vom Callback
   bis zum Ausgang, über etwa eine Sekunde gemittelt (unter Windows, was im Gerätepuffer liegt, plus die Latenz, die
   WASAPI für den Strom nennt); `null`, solange das Gerät nichts sagt oder fehlt. Die Zahl kommt vom Treiber, nicht

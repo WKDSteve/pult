@@ -350,6 +350,8 @@ pub struct InputSpec {
     pub kind: InputKind,
     /// What an interface calls it instead of the device's name.
     pub label: Option<String>,
+    /// Its buffering in milliseconds, where it differs from [`RouteSpec::latency_ms`].
+    pub latency_ms: Option<u32>,
     /// Gain in dB.
     pub gain_db: f32,
     /// -1 (left) to 1 (right).
@@ -444,6 +446,7 @@ impl InputSpec {
             device: device.into(),
             kind: InputKind::Device,
             label: None,
+            latency_ms: None,
             gain_db,
             pan: 0.0,
             gate: 0.0,
@@ -594,7 +597,8 @@ pub struct RouteSpec {
     pub inputs: Vec<InputSpec>,
     /// The buses, each at its own device's sample rate.
     pub buses: Vec<BusSpec>,
-    /// Buffering per input in milliseconds; more is safer against dropouts, less is faster.
+    /// Buffering per input in milliseconds, for every input without its own
+    /// ([`InputSpec::latency_ms`]); more is safer against dropouts, less is faster.
     pub latency_ms: u32,
     /// The scenes it can change to.
     pub scenes: Vec<SceneSpec>,
@@ -1553,7 +1557,7 @@ struct Rings<'a> {
     bus_inputs: &'a mut [Vec<MixerInput>],
     /// The sample rate of every bus's device, in Hz.
     bus_rates: &'a [u32],
-    /// Buffering per ring in milliseconds.
+    /// Buffering per ring in milliseconds, unless the input has its own.
     latency_ms: u32,
     /// The automix group of the route, one member per input, in their order; `automix` takes a
     /// member into the sharing.
@@ -1666,7 +1670,8 @@ fn make_rings(
     controls.duck.set_all(input.duck);
     controls.sidechain.set_all(input.sidechain);
     controls.deess.set_all(input.deess);
-    let (target, band, capacity) = buffering(sample_rate, rings.latency_ms);
+    let (target, band, capacity) =
+        buffering(sample_rate, input.latency_ms.unwrap_or(rings.latency_ms));
     let ring = InputConfig {
         channels: usize::from(channels),
         input_rate: sample_rate,
