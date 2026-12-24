@@ -3658,6 +3658,7 @@ dependencies = [
 name = "pult-engine"
 version = "0.1.0"
 dependencies = [
+ "appkit-core",
  "assert_no_alloc",
  "cpal",
  "pult-core",
@@ -3687,6 +3688,7 @@ dependencies = [
 name = "pult-midi"
 version = "0.1.0"
 dependencies = [
+ "appkit-core",
  "midir",
  "pult-core",
  "pult-hub",

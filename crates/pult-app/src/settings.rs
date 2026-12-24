@@ -132,15 +132,13 @@ impl Stored {
     }
 }
 
-/// Writes next to `path` first and then replaces it, so a crash never leaves half a file.
+/// Replaces `path` in one step, so a crash never leaves half a file.
 fn write(path: &Path, settings: &Settings) -> io::Result<()> {
     let text = toml::to_string(settings).map_err(io::Error::other)?;
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    let next = path.with_extension("toml.new");
-    fs::write(&next, text)?;
-    fs::rename(&next, path)
+    Ok(appkit_core::fs::replace(path, text)?)
 }
 
 #[cfg(test)]
@@ -160,6 +158,14 @@ mod tests {
 
         fn file(&self) -> PathBuf {
             self.0.join("pult").join("settings.toml")
+        }
+
+        /// The names in the folder of the settings.
+        fn beside(&self) -> Vec<String> {
+            fs::read_dir(self.0.join("pult"))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect()
         }
     }
 
@@ -184,7 +190,20 @@ mod tests {
             again.settings.last_profile.as_deref(),
             Some(Path::new(r"C:\studio\pult.toml"))
         );
-        assert!(!folder.file().with_extension("toml.new").exists());
+        assert_eq!(folder.beside(), ["settings.toml"]);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_replaced_leaves_nothing_beside_it() {
+        let folder = Folder::new("refused");
+        let (mut stored, _) = Stored::load(Some(folder.file()));
+        // a folder in its place: the rename over it fails on every system
+        fs::create_dir_all(folder.file().join("kept")).unwrap();
+        let why = stored.change(|s| s.autostart = true).unwrap_err();
+        let start = format!("could not write {}: ", folder.file().display());
+        assert!(why.starts_with(&start), "{why}");
+        assert!(folder.file().join("kept").exists(), "the old one stays");
+        assert_eq!(folder.beside(), ["settings.toml"]);
     }
 
     #[test]

@@ -10,6 +10,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+appkit-core.workspace = true
 midir = "0.11.1"
 pult-core.workspace = true
 pult-hub.workspace = true

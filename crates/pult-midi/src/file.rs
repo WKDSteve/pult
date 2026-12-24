@@ -155,7 +155,7 @@ pub fn load(path: &Path) -> Result<Saved, String> {
     }
 }
 
-/// Writes `saved` to `path`, through a temporary file so that a failed write leaves the old intact.
+/// Writes `saved` to `path`, in one step so that a failed write leaves the old intact.
 ///
 /// # Errors
 ///
@@ -165,14 +165,7 @@ pub fn save(path: &Path, saved: &Saved) -> Result<(), String> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder).map_err(failed)?;
     }
-    let mut temporary = path.as_os_str().to_owned();
-    temporary.push(".tmp");
-    let temporary = Path::new(&temporary);
-    std::fs::write(temporary, render(saved)).map_err(failed)?;
-    std::fs::rename(temporary, path).map_err(|e| {
-        let _ = std::fs::remove_file(temporary);
-        failed(e)
-    })
+    appkit_core::fs::replace(path, render(saved)).map_err(|e| failed(e.source))
 }
 
 #[cfg(test)]
@@ -238,6 +231,26 @@ mod tests {
         assert!(!dir.join("below").join("midi.toml.tmp").exists());
         std::fs::write(&path, "broken =").expect("a broken file");
         assert!(load(&path).expect_err("broken").contains("midi.toml"));
+        std::fs::remove_dir_all(&dir).expect("clean up");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_replaced_leaves_nothing_beside_it() {
+        let dir =
+            std::env::temp_dir().join(format!("pult-midi-file-in-the-way-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("midi.toml");
+        // a folder in its place: the rename over it fails on every system
+        std::fs::create_dir_all(path.join("kept")).expect("a folder in its place");
+        // somebody's file under the name a writer of an earlier version took for itself
+        std::fs::write(dir.join("midi.toml.tmp"), "mine").expect("a file beside");
+        let why = save(&path, &Saved::default()).expect_err("a folder is in the way");
+        let start = format!("cannot write {}: ", path.display());
+        assert!(why.starts_with(&start), "{why}");
+        assert!(path.join("kept").exists(), "the old one stays");
+        let beside = std::fs::read_to_string(dir.join("midi.toml.tmp"));
+        assert_eq!(beside.expect("the file beside"), "mine");
+        assert_eq!(std::fs::read_dir(&dir).expect("the folder").count(), 2);
         std::fs::remove_dir_all(&dir).expect("clean up");
     }
 }

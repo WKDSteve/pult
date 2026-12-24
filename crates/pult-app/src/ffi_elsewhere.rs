@@ -201,11 +201,7 @@ fn write_whole(file: &Path, text: &str) -> io::Result<()> {
     if let Some(folder) = file.parent() {
         fs::create_dir_all(folder)?;
     }
-    let beside = file.with_extension("new");
-    fs::write(&beside, text)?;
-    fs::rename(&beside, file).inspect_err(|_| {
-        let _ = fs::remove_file(&beside);
-    })
+    Ok(appkit_core::fs::replace(file, text)?)
 }
 
 /// Lets the system start the program `exe` the way `mode` says when the user signs in (a file of
@@ -387,6 +383,23 @@ mod tests {
         assert_eq!(run_start(folder.key(), "pult"), Some(StartMode::Window));
         set_run(folder.key(), "pult", None).expect("removed");
         assert_eq!(run_start(folder.key(), "pult"), None);
+    }
+
+    #[test]
+    fn a_start_that_cannot_be_written_leaves_nothing_beside_it() {
+        let folder = TestPlace::new("in-the-way");
+        let file = run_file(folder.key(), "pult").expect("a path");
+        // a folder in its place: the rename over it fails
+        fs::create_dir_all(file.join("kept")).expect("a folder in its place");
+        // somebody's file under the name a writer of an earlier version took for itself
+        let other = file.with_extension("new");
+        fs::write(&other, "mine").expect("a file beside");
+        let start = Some(("/opt/pult/pult-app", StartMode::Tray));
+        set_run(folder.key(), "pult", start).expect_err("a folder is in the way");
+        assert!(file.join("kept").exists(), "the old one stays");
+        assert_eq!(fs::read_to_string(&other).expect("the file beside"), "mine");
+        let beside = file.parent().expect("its folder");
+        assert_eq!(fs::read_dir(beside).expect("the folder").count(), 2);
     }
 
     #[test]

@@ -10,6 +10,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+appkit-core.workspace = true
 pult-core.workspace = true
 cpal.workspace = true
 rtrb.workspace = true

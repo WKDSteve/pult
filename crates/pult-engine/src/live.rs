@@ -1092,22 +1092,15 @@ fn over(ramp_ms: u32) -> String {
     }
 }
 
-/// Writes `spec` as a profile to `path`, through a temporary file so that a failed write
-/// leaves an existing profile intact.
+/// Writes `spec` as a profile to `path`, in one step so that a failed write leaves an existing
+/// profile intact.
 fn save(path: &Path, spec: &RouteSpec) -> Result<(), String> {
     let text = std::fs::read_to_string(path).map_or_else(
         |_| profile::render(spec),
         |existing| profile::merge(&existing, spec),
     );
-    let mut temporary = path.as_os_str().to_owned();
-    temporary.push(".tmp");
-    let temporary = Path::new(&temporary);
-    let failed = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
-    std::fs::write(temporary, text).map_err(failed)?;
-    std::fs::rename(temporary, path).map_err(|e| {
-        let _ = std::fs::remove_file(temporary);
-        failed(e)
-    })
+    appkit_core::fs::replace(path, text)
+        .map_err(|e| format!("cannot write {}: {}", path.display(), e.source))
 }
 
 /// A TOML basic string.
@@ -1242,7 +1235,27 @@ mod tests {
         save(&path, &spec).expect("save");
         let text = std::fs::read_to_string(&path).expect("read back");
         assert_eq!(profile::parse(&text).expect("valid"), spec);
-        assert!(!dir.join("profil.toml.tmp").exists());
+        assert_eq!(std::fs::read_dir(&dir).expect("the folder").count(), 1);
+        std::fs::remove_dir_all(&dir).expect("clean up");
+    }
+
+    #[test]
+    fn a_profile_that_cannot_be_replaced_leaves_nothing_beside_it() {
+        let dir = std::env::temp_dir().join(format!("pult-save-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("profil.toml");
+        // a folder in its place: the rename over it fails on every system
+        std::fs::create_dir_all(path.join("kept")).expect("a folder in its place");
+        // somebody's file under the name a writer of an earlier version took for itself
+        std::fs::write(dir.join("profil.toml.tmp"), "mine").expect("a file beside");
+        let spec = profile::parse(include_str!("../../../examples/pult.toml")).expect("example");
+        let why = save(&path, &spec).expect_err("a folder is in the way");
+        let start = format!("cannot write {}: ", path.display());
+        assert!(why.starts_with(&start), "{why}");
+        assert!(path.join("kept").exists(), "the old one stays");
+        let beside = std::fs::read_to_string(dir.join("profil.toml.tmp"));
+        assert_eq!(beside.expect("the file beside"), "mine");
+        assert_eq!(std::fs::read_dir(&dir).expect("the folder").count(), 2);
         std::fs::remove_dir_all(&dir).expect("clean up");
     }
 }
