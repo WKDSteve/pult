@@ -124,6 +124,7 @@ impl Offline {
         let running = Running {
             host: None,
             slots: Vec::new(),
+            untold: Vec::new(),
             inputs,
             buses,
             xruns: Arc::new(Counter::default()),

@@ -332,7 +332,7 @@ impl Desk for EngineDesk {
                     Change::Lost { .. } => EventKind::Lost,
                     // The bus is heard again, on whichever device.
                     Change::Back { .. } | Change::Backup { .. } => EventKind::Back,
-                    Change::Refused { .. } => EventKind::Refused,
+                    Change::Refused { .. } | Change::NoBackup { .. } => EventKind::Refused,
                     Change::Slow { .. } => EventKind::Slow,
                 },
                 text: change.to_string(),

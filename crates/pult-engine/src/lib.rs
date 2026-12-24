@@ -860,6 +860,12 @@ pub enum Change {
         /// The backup's name.
         device: String,
     },
+    /// The backup of a bus cannot be used: it is the device of a bus. The bus plays without one;
+    /// reported once, at the start.
+    NoBackup {
+        /// Which bus, which device and why.
+        reason: String,
+    },
     /// The device's callback thread has no realtime priority: Windows refused it, and pult
     /// cannot ask for it elsewhere yet. It plays, but heavy load (a build on every core) can make
     /// it drop out.
@@ -883,6 +889,7 @@ impl fmt::Display for Change {
             Self::Backup { label, device } => {
                 write!(f, "{label}: {device} plays instead until it is back")
             }
+            Self::NoBackup { reason } => write!(f, "{reason}; it plays without a backup"),
             Self::Slow { label } => write!(
                 f,
                 "{label} plays without realtime priority ({NO_REALTIME}); under heavy load it \
@@ -905,6 +912,8 @@ pub struct Running {
     host: Option<cpal::Host>,
     /// The inputs' slots, then the buses'.
     slots: Vec<Slot>,
+    /// What the start found out; the first [`Self::supervise`] tells it.
+    untold: Vec<Change>,
     /// The inputs, in the order of the spec.
     pub inputs: Vec<RunningInput>,
     /// The buses, in the order of the spec.
@@ -990,7 +999,7 @@ impl Running {
     /// changed; call it a few times a second from the control thread.
     pub fn supervise(&mut self) -> Vec<Change> {
         let now = Instant::now();
-        let mut changes = Vec::new();
+        let mut changes = std::mem::take(&mut self.untold);
         // A device came or went: every lost one looks now instead of at its next second.
         if self.alarm.rang() {
             for slot in &mut self.slots {
@@ -1293,22 +1302,35 @@ fn backup_is_free<'a>(
     )))
 }
 
-/// Checks the backups that are plugged in at the start with [`backup_is_free`]; one that is not,
-/// or does not open, is looked at when it is needed.
-fn check_backups(host: &cpal::Host, spec: &RouteSpec, found: &[FoundBus]) -> Result<(), Error> {
-    for (index, bus) in spec.buses.iter().enumerate() {
-        let Some(backup) = &bus.backup else { continue };
-        let Ok((_, name, _)) = find_device(host, Role::Output, backup) else {
-            continue;
-        };
-        let users = spec.buses.iter().zip(found).map(|(bus, found)| BackupUser {
+/// The buses of `spec` whose backup is taken ([`backup_is_free`]), each with the reason. `own` has
+/// the full names of their own devices, `find` that of a backup, none for one that is not plugged
+/// in or does not open: it is looked at when it is needed.
+fn taken_backups(
+    spec: &RouteSpec,
+    own: &[&str],
+    find: impl Fn(&str) -> Option<String>,
+) -> Vec<(usize, String)> {
+    let taken = |(index, bus): (usize, &BusSpec)| {
+        let name = find(bus.backup.as_deref()?)?;
+        let users = spec.buses.iter().zip(own).map(|(bus, own)| BackupUser {
             bus: &bus.name,
-            own: &found.name,
+            own,
             playing: None,
         });
-        backup_is_free(&name, index, users)?;
-    }
-    Ok(())
+        let why = backup_is_free(&name, index, users).err()?;
+        Some((index, why.to_string()))
+    };
+    spec.buses.iter().enumerate().filter_map(taken).collect()
+}
+
+/// Takes the backups in `taken` from the slots of the buses. The route starts all the same: a
+/// profile must not play or stay silent depending on whether its backup is plugged in.
+fn drop_backups(slots: &mut [Slot], taken: Vec<(usize, String)>) -> Vec<Change> {
+    let without = |(index, reason): (usize, String)| {
+        slots[index].backup = None;
+        Change::NoBackup { reason }
+    };
+    taken.into_iter().map(without).collect()
 }
 
 /// Refuses a device whose rate is not the one its buffers were made for.
@@ -1726,7 +1748,11 @@ pub fn start(spec: &RouteSpec) -> Result<Running, Error> {
     let now = Instant::now();
 
     let found_buses = find_buses(&host, spec)?;
-    check_backups(&host, spec, &found_buses)?;
+    let own: Vec<&str> = found_buses.iter().map(|bus| bus.name.as_str()).collect();
+    let taken = taken_backups(spec, &own, |backup| {
+        let found = find_device(&host, Role::Output, backup);
+        found.ok().map(|(_, name, _)| name)
+    });
     let bus_rates: Vec<u32> = found_buses.iter().map(|b| b.config.sample_rate()).collect();
 
     let mut bus_inputs: Vec<Vec<MixerInput>> = spec.buses.iter().map(|_| Vec::new()).collect();
@@ -1788,9 +1814,11 @@ pub fn start(spec: &RouteSpec) -> Result<Running, Error> {
         });
     }
 
+    let untold = drop_backups(&mut slots[spec.inputs.len()..], taken);
     let mut running = Running {
         host: Some(host),
         slots,
+        untold,
         inputs,
         buses,
         xruns: Arc::new(Counter::default()),
@@ -1975,6 +2003,57 @@ mod tests {
         // A2 stays where it plays, and a device nobody uses is free.
         assert!(backup_is_free("Monitor (Three)", 1, users()).is_ok());
         assert!(backup_is_free("Another (Four)", 0, users()).is_ok());
+    }
+
+    #[test]
+    fn a_taken_backup_is_told_once_and_the_route_runs_without_it() {
+        let mut spec = route(vec![InputSpec::new("in", 0.0, vec![0])], 2);
+        spec.buses[0].device = "Focusrite".into();
+        spec.buses[0].backup = Some("USB Audio".into());
+        spec.buses[1].backup = Some("Headset".into());
+        assert!(
+            spec.validate().is_ok(),
+            "the profile alone does not show it"
+        );
+        let own = ["Speakers (Focusrite USB Audio)", "Out 2"];
+        let plugged = |backup: &str| match backup {
+            "USB Audio" => Some(own[0].to_owned()),
+            _ => None,
+        };
+        // Neither is plugged in: nothing to say.
+        assert_eq!(taken_backups(&spec, &own, |_| None), []);
+        let taken = taken_backups(&spec, &own, plugged);
+
+        let now = Instant::now();
+        let mut slots: Vec<Slot> = spec
+            .buses
+            .iter()
+            .map(|bus| {
+                let (mixer, _handle) = Mixer::new(Vec::new(), 2);
+                let mut slot =
+                    Slot::new(Role::Output, &bus.device, Feed::Bus(Box::new(mixer)), now);
+                slot.backup.clone_from(&bus.backup);
+                slot
+            })
+            .collect();
+        let untold = drop_backups(&mut slots, taken);
+        assert_eq!(slots[0].backup, None);
+        assert_eq!(slots[1].backup.as_deref(), Some("Headset"));
+
+        let offline = Offline::new(&spec, 48_000, 2).expect("the route builds");
+        let mut running = offline.into_running();
+        running.untold = untold;
+        let told: Vec<String> = running.supervise().iter().map(Change::to_string).collect();
+        assert_eq!(
+            told,
+            [
+                "bus A1: its backup Speakers (Focusrite USB Audio) is its own device; it plays \
+              without a backup"
+            ]
+        );
+        assert_eq!(running.supervise(), []);
+        // A save keeps what the profile said.
+        assert_eq!(running.spec.buses[0].backup.as_deref(), Some("USB Audio"));
     }
 
     /// The whole way with real streams: the own device fails, the backup takes over, the own one
