@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use pult_core::control::{self, Command};
 use pult_core::protocol::{Op, State};
+use pult_core::vca::muted_words;
 use pult_hub::{Client, ClientError, start_window};
 use pult_midi::device::{listen, ports};
 
@@ -245,7 +246,7 @@ fn answer(request: &Remote) -> Result<Vec<String>, Problem> {
     }
 }
 
-/// One line per input and bus, as `show` in the input line prints them, and the scenes.
+/// One line per input, bus and VCA, as `show` in the input line prints them, and the scenes.
 fn shown(state: &State) -> Vec<String> {
     let mut lines = Vec::with_capacity(state.inputs.len() + state.buses.len() + 1);
     for input in &state.inputs {
@@ -262,9 +263,7 @@ fn shown(state: &State) -> Vec<String> {
                 let _ = write!(line, "  {what} {amount:.1}");
             }
         }
-        if input.muted {
-            line.push_str("  muted");
-        }
+        line.push_str(&muted_words(input.muted, &input.muted_by));
         if input.solo {
             line.push_str("  solo");
         }
@@ -284,10 +283,18 @@ fn shown(state: &State) -> Vec<String> {
             let _ = write!(line, "  delay {:.1} ms", bus.delay_ms);
         }
         line.push_str(&held_back(bus));
-        if bus.muted {
-            line.push_str("  muted");
-        }
+        line.push_str(&muted_words(bus.muted, &bus.muted_by));
         lines.push(line);
+    }
+    for vca in &state.vcas {
+        let buses: Vec<&str> = vca.buses.iter().map(String::as_str).collect();
+        lines.push(pult_core::vca::line(
+            &vca.name,
+            vca.gain_db,
+            vca.muted,
+            &vca.inputs,
+            &buses,
+        ));
     }
     if !state.scenes.is_empty() {
         lines.push(format!("scenes: {}", state.scenes.join(", ")));
@@ -319,6 +326,21 @@ mod tests {
     use pult_core::{Desk, FakeDesk};
 
     use super::*;
+
+    #[test]
+    fn show_lists_the_vcas_and_who_they_silence() {
+        let mut view = FakeDesk::new().view();
+        view.vcas[0].muted = true;
+        view.vcas[0].buses = vec![1];
+        let lines = shown(&State::new(&view, Vec::new()));
+        assert!(lines[0].ends_with("  muted by vca Musik"), "{}", lines[0]);
+        // The microphone is muted itself and in no VCA.
+        assert!(lines[1].ends_with("  muted"), "{}", lines[1]);
+        assert!(
+            lines.contains(&"vca Musik  gain 0.0 dB  over [1], [3], A2  muted".to_owned()),
+            "{lines:?}"
+        );
+    }
 
     #[test]
     fn show_says_what_holds_the_sound_of_a_bus_back() {

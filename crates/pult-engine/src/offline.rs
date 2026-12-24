@@ -77,6 +77,7 @@ impl Offline {
             automix: automix_group(spec),
             automix_next: 0,
             keys: key_board(spec),
+            spec,
         };
         let mut captures = Vec::with_capacity(spec.inputs.len());
         let mut inputs = Vec::with_capacity(spec.inputs.len());
@@ -106,7 +107,7 @@ impl Offline {
                 }
                 Err(_) => None,
             };
-            set_up_bus(&handle, bus);
+            set_up_bus(&handle, spec, buses.len());
             // What `start` and the slot of the bus do before its first callback.
             mixer.suspend();
             mixer.resume(channels);

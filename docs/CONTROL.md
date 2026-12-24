@@ -96,7 +96,10 @@ Der ganze Zustand als JSON. `503 not_ready`, bis der Besitzer der Route das erst
   "events": [
     { "seq": 1, "elapsed_s": 5, "type": "lost", "text": "A1 Focusrite is gone (…)" }
   ],
-  "scenes": ["abend", "laut"]
+  "scenes": ["abend", "laut"],
+  "vcas": [
+    { "name": "Band", "gain_db": -6.0, "muted": false, "inputs": [1, 2], "buses": ["B1"] }
+  ]
 }
 ```
 
@@ -129,6 +132,10 @@ Der ganze Zustand als JSON. `503 not_ready`, bis der Besitzer der Route das erst
 - `gate` und `comp` sind die Regler von Gate und Kompressor des Eingangs, 0 (aus) bis 10. Ein pult, das beides noch nicht
   kennt, lässt die Felder weg; sie lesen sich dann als 0.
 - `scenes` sind die Szenen des Profils in dessen Reihenfolge.
+- `vcas` sind die VCA-Gruppen des Profils: `inputs` zählt ab 1 wie in den Adressen, `buses` nennt Namen. `gain_db` und
+  `muted` eines Zugs bleiben seine eigenen; er spielt mit der Summe aus `gain_db` und dem seiner VCAs in dB. `muted_by`
+  an jedem Eingang und Bus nennt die stummen VCAs, die ihn still machen: Er ist still, wenn `muted` wahr oder `muted_by`
+  nicht leer ist. Ein pult, das noch keine VCAs kennt, lässt `vcas` und `muted_by` weg; beide lesen sich dann als leer.
 - `midi` nennt `device`, `connected`, `learning` und `bindings` des Controllers, wo einer läuft, sonst `null`. `problem` sagt ohne
   Ordner, warum MIDI aus ist, etwa bei einer `midi.toml`, die sich nicht lesen lässt; sonst `null`.
 - `profile` ist nur der Dateiname, ohne Ordner.
@@ -153,7 +160,7 @@ Eine Operation als JSON-Objekt, `Content-Type: application/json`. Unbekannte Fel
 | Operation | Wirkung |
 |---|---|
 | `{"op": "set", "address": "input/2/gain", "value": -6}` | einen Parameter setzen |
-| `{"op": "set", "address": "input/2/gain", "value": -6, "ramp_ms": 500}` | Gain oder Pan in so vielen Millisekunden erreichen, höchstens 60000; bei anderen Adressen abgelehnt |
+| `{"op": "set", "address": "input/2/gain", "value": -6, "ramp_ms": 500}` | einen Gain (auch den einer VCA) oder Pan in so vielen Millisekunden erreichen, höchstens 60000; bei anderen Adressen abgelehnt |
 | `{"op": "scene", "name": "abend"}` | zu einer Szene wechseln, Groß- und Kleinschreibung zählen nicht |
 | `{"op": "meter_point", "value": "pre"}` | Eingangs-Meter auf das legen, was ankommt, vor Gate und Kompressor (`pre`), oder auf das, was in den Mix geht (`post`) |
 | `{"op": "save"}` | den Stand in das Profil speichern, aus dem die Route kam |
@@ -164,6 +171,8 @@ Eine Operation als JSON-Objekt, `Content-Type: application/json`. Unbekannte Fel
 | Adresse | Wert |
 |---|---|
 | `input/<n>/gain`, `bus/<name>/gain` | Zahl, -96 bis 24 dB; außerhalb wird abgelehnt, nicht begrenzt |
+| `vca/<name>/gain` | Zahl, -96 bis 24 dB, der Fader einer VCA-Gruppe; `<name>` in beliebiger Groß- und Kleinschreibung |
+| `vca/<name>/mute` | `true` oder `false`; der eigene Mute der Mitglieder bleibt, wie er ist |
 | `input/<n>/pan` | Zahl, -1 bis 1 |
 | `input/<n>/gate`, `input/<n>/comp` | Zahl, 0 (aus) bis 10; außerhalb wird abgelehnt |
 | `input/<n>/mute`, `input/<n>/solo`, `bus/<name>/mute`, `bus/<name>/eq`, `bus/<name>/limit` | `true` oder `false` |

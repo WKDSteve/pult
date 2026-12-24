@@ -70,6 +70,7 @@ USAGE:
     pult limit <BUS> on|off    pult limit <BUS> <DB>    pult limit <BUS> look <MS>
     pult route <INPUT> <BUS>      pult unroute <INPUT> <BUS>
     pult scene <NAME>       pult scenes
+    pult vca <NAME> <DB> [over <MS>]    pult vca <NAME> mute|unmute
     pult show [--json]
     pult save
     pult open [--print]     the remote control page in the browser, or its link
@@ -344,7 +345,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, UsageEr
             Some(other) => Err(usage(format!("unexpected argument \"{other}\""))),
         },
         "gain" | "mute" | "unmute" | "solo" | "unsolo" | "pan" | "gate" | "comp" | "compressor"
-        | "eq" | "limit" | "route" | "unroute" | "send" | "scene" => {
+        | "eq" | "limit" | "route" | "unroute" | "send" | "scene" | "vca" => {
             // Quoted or not: the input line reads a name of several words either way.
             let rest: Vec<String> = args.collect();
             Ok(Command::Remote(Remote::Line(format!(
@@ -505,6 +506,7 @@ fn parse_run(mut args: impl Iterator<Item = String>) -> Result<RunSpec, UsageErr
             latency_ms: latency_ms.unwrap_or(DEFAULT_LATENCY_MS),
             scenes: Vec::new(),
             pfl: false,
+            vcas: Vec::new(),
         }),
         log,
     })
@@ -822,6 +824,7 @@ mod tests {
                     latency_ms: 60,
                     scenes: Vec::new(),
                     pfl: false,
+                    vcas: Vec::new(),
                 }),
                 log: Some(PathBuf::from("abend.csv")),
             }))

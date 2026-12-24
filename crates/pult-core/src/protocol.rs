@@ -9,12 +9,13 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::binding::{BandParam, Binding, BusParam, InputParam, Value};
+use crate::binding::{BandParam, Binding, BusParam, InputParam, Value, VcaParam};
 use crate::control::{Command, Target};
 use crate::eq::{Band, BandChange, BandKind};
 use crate::limiter::{LimitChange, LimitSettings};
 use crate::multiband::MultibandParam;
 use crate::strip::StripChange;
+use crate::vca::VcaChange;
 use crate::view::{Action, BusView, EventKind, EventView, GAIN_RANGE_DB, InputView, MeterPoint};
 use crate::view::{MixerView, SourceKind, check_amount};
 
@@ -54,6 +55,24 @@ pub struct State {
     /// Solo on a monitor bus listens before the fader (PFL) instead of after it (AFL).
     #[serde(default)]
     pub pfl: bool,
+    /// The VCA groups, in profile order; none from a run older than them.
+    #[serde(default)]
+    pub vcas: Vec<VcaState>,
+}
+
+/// A VCA group: a fader and a mute over its members, which keep their own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VcaState {
+    /// Its name, as in the addresses (`vca/Drums/gain`).
+    pub name: String,
+    /// Its fader in dB, which its members play louder or quieter by.
+    pub gain_db: f32,
+    /// Muted: its members are silent.
+    pub muted: bool,
+    /// The numbers of the inputs in it, from 1.
+    pub inputs: Vec<usize>,
+    /// The names of the buses in it.
+    pub buses: Vec<String>,
 }
 
 /// Where the input meters measure.
@@ -94,6 +113,9 @@ pub struct InputState {
     pub gain_db: f32,
     /// Muted.
     pub muted: bool,
+    /// The muted VCAs that silence it, whatever `muted` says; none from a run older than VCAs.
+    #[serde(default)]
+    pub muted_by: Vec<String>,
     /// Soloed.
     pub solo: bool,
     /// -1 (left) to 1 (right).
@@ -233,6 +255,9 @@ pub struct BusState {
     pub gain_db: f32,
     /// Muted.
     pub muted: bool,
+    /// The muted VCAs that silence it, whatever `muted` says; none from a run older than VCAs.
+    #[serde(default)]
+    pub muted_by: Vec<String>,
     /// Whether its equalizer is switched on; off from a run older than equalizers.
     #[serde(default)]
     pub eq_on: bool,
@@ -377,16 +402,42 @@ impl State {
                 .inputs
                 .iter()
                 .enumerate()
-                .map(|(index, input)| InputState::new(index, input, &bus_name, view.buses.len()))
+                .map(|(index, input)| InputState {
+                    muted_by: owned(&view.input_muted_by(index)),
+                    ..InputState::new(index, input, &bus_name, view.buses.len())
+                })
                 .collect(),
-            buses: view.buses.iter().map(BusState::new).collect(),
+            buses: view
+                .buses
+                .iter()
+                .enumerate()
+                .map(|(index, bus)| BusState {
+                    muted_by: owned(&view.bus_muted_by(index)),
+                    ..BusState::new(bus)
+                })
+                .collect(),
             events,
             scenes: view.scenes.clone(),
             midi: view.midi.clone(),
             talk: view.talk,
             pfl: view.pfl,
+            vcas: view
+                .vcas
+                .iter()
+                .map(|vca| VcaState {
+                    name: vca.name.clone(),
+                    gain_db: vca.gain_db,
+                    muted: vca.muted,
+                    inputs: vca.inputs.iter().map(|input| input + 1).collect(),
+                    buses: vca.buses.iter().filter_map(bus_name).collect(),
+                })
+                .collect(),
         }
     }
+}
+
+fn owned(names: &[&str]) -> Vec<String> {
+    names.iter().map(|&name| name.to_owned()).collect()
 }
 
 /// A bus compressor is all compressed in a state that does not say.
@@ -422,6 +473,7 @@ impl InputState {
             sample_rate: input.sample_rate,
             gain_db: input.gain_db,
             muted: input.muted,
+            muted_by: Vec::new(),
             solo: input.solo,
             pan: input.pan,
             gate: input.gate,
@@ -474,6 +526,7 @@ impl BusState {
             sample_rate: bus.sample_rate,
             gain_db: bus.gain_db,
             muted: bus.muted,
+            muted_by: Vec::new(),
             eq_on: bus.eq_on,
             eq: bus.eq.to_vec(),
             eq_now_db: bus.eq_now_db.to_vec(),
@@ -575,6 +628,17 @@ impl Op {
         let bus = |index: usize| state.buses.get(index).map(|bus| bus.name.as_str());
         match command {
             Command::Scene(name) => return Some(Self::Scene { name: name.clone() }),
+            Command::Vca(name, change) => {
+                let (param, value, ramp_ms) = match *change {
+                    VcaChange::Gain(db, ramp_ms) => ("gain", OpValue::Number(db), ramp_ms),
+                    VcaChange::Mute(muted) => ("mute", OpValue::Switch(muted), 0),
+                };
+                return Some(Self::Set {
+                    address: format!("vca/{name}/{param}"),
+                    value,
+                    ramp_ms: (ramp_ms > 0).then_some(ramp_ms),
+                });
+            }
             Command::Learn(target) => {
                 return Some(Self::Learn {
                     target: target.clone(),
@@ -736,6 +800,7 @@ fn set_of(command: &Command) -> Option<(Place, String, OpValue, u32)> {
         Command::Pfl(on) => at(Route, "pfl", Switch(on)),
         // The limiter of an input has no lookahead.
         Command::InputLimit(_, LimitChange::Lookahead(_))
+        | Command::Vca(..)
         | Command::Scene(_)
         | Command::Learn(_)
         | Command::Unlearn(_)
@@ -803,6 +868,7 @@ fn is_switch(binding: Binding) -> bool {
         ) | Binding::Bus(_, B::Mute | B::Eq | B::Limit | B::Monitor | B::Dim)
             | Binding::Route { .. }
             | Binding::SendPre { .. }
+            | Binding::Vca(_, VcaParam::Mute)
             | Binding::Talk
             | Binding::Pfl
     )
@@ -913,6 +979,7 @@ fn value_for(binding: Binding, value: &OpValue, address: &str) -> Result<Value, 
         (
             Binding::Input(_, InputParam::Gain)
             | Binding::Bus(_, BusParam::Gain)
+            | Binding::Vca(_, VcaParam::Gain)
             | Binding::Send { .. },
             OpValue::Number(db),
         ) => {
@@ -1692,6 +1759,91 @@ mod tests {
         assert!(
             refused(r#"{"op":"set","address":"input/1/comp","value":3,"ramp_ms":100}"#)
                 .contains("can ramp")
+        );
+    }
+
+    #[test]
+    fn a_vca_is_set_by_its_address_and_shown_with_whom_it_silences() {
+        let mut desk = FakeDesk::new();
+        let mut act = |json: &str| {
+            let op: Op = serde_json::from_str(json).expect("an op");
+            let action = op.action(&desk.view())?;
+            desk.act(action)?;
+            Ok::<State, String>(State::new(&desk.view(), Vec::new()))
+        };
+        let state = act(r#"{"op":"set","address":"vca/musik/gain","value":-6,"ramp_ms":200}"#)
+            .expect("a vca there is");
+        let vca = &state.vcas[0];
+        assert!((vca.gain_db + 6.0).abs() < 1e-6 && !vca.muted);
+        assert_eq!((vca.name.as_str(), &vca.inputs[..]), ("Musik", &[1, 3][..]));
+        assert!(state.inputs[0].gain_db.abs() < 1e-6, "its own fader stays");
+        assert!(state.inputs.iter().all(|input| input.muted_by.is_empty()));
+
+        let state =
+            act(r#"{"op":"set","address":"vca/Musik/mute","value":true}"#).expect("a vca there is");
+        assert_eq!(state.inputs[0].muted_by, ["Musik"]);
+        assert!(!state.inputs[0].muted && state.inputs[1].muted_by.is_empty());
+        assert!(state.inputs[0].peak_db.is_none(), "it is silent");
+
+        for (json, part) in [
+            (
+                r#"{"op":"set","address":"vca/Drums/gain","value":0}"#,
+                "no vca Drums",
+            ),
+            (
+                r#"{"op":"set","address":"vca/Musik/pan","value":0}"#,
+                "no parameter pan",
+            ),
+            (
+                r#"{"op":"set","address":"vca/Musik/gain","value":25}"#,
+                "outside",
+            ),
+            (
+                r#"{"op":"set","address":"vca/Musik/gain","value":true}"#,
+                "takes a number",
+            ),
+            (
+                r#"{"op":"set","address":"vca/Musik/mute","value":1}"#,
+                "true or false",
+            ),
+            (
+                r#"{"op":"set","address":"vca/Musik","value":1}"#,
+                "not an address",
+            ),
+        ] {
+            let why = act(json).expect_err("refused");
+            assert!(why.contains(part), "{json}: {why}");
+        }
+    }
+
+    #[test]
+    fn a_state_of_a_run_older_than_vcas_reads() {
+        let state = State::new(&FakeDesk::new().view(), Vec::new());
+        let mut json = serde_json::to_value(&state).expect("json");
+        json.as_object_mut().expect("an object").remove("vcas");
+        for strips in ["inputs", "buses"] {
+            for strip in json[strips].as_array_mut().expect("a list") {
+                strip.as_object_mut().expect("an object").remove("muted_by");
+            }
+        }
+        let old: State = serde_json::from_value(json).expect("it reads");
+        assert!(old.vcas.is_empty() && old.inputs[0].muted_by.is_empty());
+    }
+
+    #[test]
+    fn a_vca_command_is_an_op_with_its_name_as_it_is() {
+        let state = State::new(&FakeDesk::new().view(), Vec::new());
+        let op = |line: &str| {
+            let command = crate::control::parse::<&str>(line, &[], &[], &[]).expect("a command");
+            serde_json::to_string(&Op::of_command(&command, &state).expect("an op")).expect("json")
+        };
+        assert_eq!(
+            op("vca Alle Stimmen -6 over 500"),
+            r#"{"op":"set","address":"vca/Alle Stimmen/gain","value":-6.0,"ramp_ms":500}"#
+        );
+        assert_eq!(
+            op("vca Musik mute"),
+            r#"{"op":"set","address":"vca/Musik/mute","value":true}"#
         );
     }
 

@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering;
 
 use pult_core::control::{Command, HELP, Target, search_name};
 use pult_core::limiter::LimitChange;
+use pult_core::vca::{self, VcaChange};
 use pult_core::view::{band_line, check_amount, eq_summary};
 use pult_core::{EQ_BANDS, EqControls, InputControls, MAX_RAMP_MS, db_to_linear};
 
@@ -124,11 +125,7 @@ impl Running {
                     over(*ramp_ms)
                 )])
             }
-            Command::Mute(target, muted) => {
-                self.set_mute(*target, *muted, 0);
-                let state = if *muted { "muted" } else { "unmuted" };
-                Ok(vec![format!("{}: {state}", self.target_label(*target))])
-            }
+            Command::Mute(target, muted) => Ok(self.mute(*target, *muted)),
             Command::Pan(index, pan, ramp_ms) => {
                 if !(-1.0..=1.0).contains(pan) {
                     return Err(format!("pan must be -1 to 1, not {pan}"));
@@ -193,6 +190,7 @@ impl Running {
                 self.send(*input, *bus, *gain_db, *ramp_ms)
             }
             Command::SendPre(input, bus, pre) => self.send_pre(*input, *bus, *pre),
+            Command::Vca(name, change) => self.vca(name, *change),
             Command::Scene(name) => self.scene(name),
             Command::Scenes => Ok(vec![self.scene_names()]),
             // Who is soloed silences the others, and only the desk knows them all.
@@ -209,11 +207,10 @@ impl Running {
 
     /// Sets a gain in dB, reached in `ramp_ms`; the range is the caller's to check.
     fn set_gain(&mut self, target: Target, gain_db: f32, ramp_ms: u32) {
-        let linear = db_to_linear(gain_db);
         match target {
             Target::Input(index) => {
-                self.inputs[index].controls.gain.ramp_to(linear, ramp_ms);
                 self.spec.inputs[index].gain_db = gain_db;
+                self.apply_input_gain(index, ramp_ms);
             }
             Target::Bus(index) => {
                 self.spec.buses[index].gain_db = gain_db;
@@ -230,20 +227,84 @@ impl Running {
                 self.apply_input_mute(index, fade_ms);
             }
             Target::Bus(index) => {
-                let controls = &self.buses[index].handle.controls;
-                controls.fade_ms.store(fade_ms, Ordering::Relaxed);
-                controls.muted.store(muted, Ordering::Release);
                 self.spec.buses[index].muted = muted;
+                self.apply_bus_mute(index, fade_ms);
             }
         }
     }
 
-    /// The gain of bus `index` as its fader and its dim say, reached in `ramp_ms`: dimmed by its
-    /// switch, or, a monitor bus, while someone talks.
+    /// Mutes or unmutes at once, and says so: also who still silences what is unmuted, for
+    /// without that it looks broken.
+    fn mute(&mut self, target: Target, muted: bool) -> Vec<String> {
+        self.set_mute(target, muted, 0);
+        let state = if muted { "muted" } else { "unmuted" };
+        let by = self.spec.muted_by(target);
+        let still = if muted || by.is_empty() {
+            String::new()
+        } else {
+            format!(", still muted by vca {}", by.join(", "))
+        };
+        vec![format!("{}: {state}{still}", self.target_label(target))]
+    }
+
+    /// Changes the fader or the mute of the VCA called `name`: every member plays at its own
+    /// setting with its VCAs, and keeps that setting.
+    fn vca(&mut self, name: &str, change: VcaChange) -> Result<Vec<String>, String> {
+        let index = vca::find(name, self.spec.vcas.iter().map(|vca| &vca.name))?;
+        match change {
+            VcaChange::Gain(gain_db, ramp_ms) => {
+                if !GAIN_DB.contains(&gain_db) {
+                    return Err(format!(
+                        "gain must be {} to {} dB, not {gain_db}",
+                        GAIN_DB.start(),
+                        GAIN_DB.end()
+                    ));
+                }
+                check_ramp(ramp_ms)?;
+                self.spec.vcas[index].gain_db = gain_db;
+                for &input in &self.spec.vcas[index].inputs {
+                    self.apply_input_gain(input, ramp_ms);
+                }
+                for &bus in &self.spec.vcas[index].buses {
+                    self.apply_bus_gain(bus, ramp_ms);
+                }
+            }
+            VcaChange::Mute(muted) => {
+                self.spec.vcas[index].muted = muted;
+                for &input in &self.spec.vcas[index].inputs {
+                    self.apply_input_mute(input, 0);
+                }
+                for &bus in &self.spec.vcas[index].buses {
+                    self.apply_bus_mute(bus, 0);
+                }
+            }
+        }
+        Ok(vec![vca::said(&self.spec.vcas[index].name, change)])
+    }
+
+    /// The gain of input `index` as its fader and its VCAs say, reached in `ramp_ms`.
+    fn apply_input_gain(&self, index: usize, ramp_ms: u32) {
+        self.inputs[index]
+            .controls
+            .gain
+            .ramp_to(db_to_linear(self.spec.input_gain_db(index)), ramp_ms);
+    }
+
+    /// The mute of bus `index` as its switch and its VCAs say, fading for `fade_ms`.
+    fn apply_bus_mute(&self, index: usize, fade_ms: u32) {
+        let controls = &self.buses[index].handle.controls;
+        controls.fade_ms.store(fade_ms, Ordering::Relaxed);
+        controls
+            .muted
+            .store(self.spec.is_muted(Target::Bus(index)), Ordering::Release);
+    }
+
+    /// The gain of bus `index` as its fader, its VCAs and its dim say, reached in `ramp_ms`:
+    /// dimmed by its switch, or, a monitor bus, while someone talks.
     fn apply_bus_gain(&self, index: usize, ramp_ms: u32) {
         let spec = &self.spec.buses[index];
         let dimmed = self.dim[index] || (self.talk && spec.monitor);
-        let db = spec.gain_db - if dimmed { spec.dim_db } else { 0.0 };
+        let db = self.spec.bus_gain_db(index) - if dimmed { spec.dim_db } else { 0.0 };
         self.buses[index]
             .handle
             .controls
@@ -251,14 +312,14 @@ impl Running {
             .ramp_to(db_to_linear(db), ramp_ms);
     }
 
-    /// The mute of input `index` as its switch and the talkback say, fading for `fade_ms`: a
-    /// talkback microphone is silent until someone talks.
+    /// The mute of input `index` as its switch, its VCAs and the talkback say, fading for
+    /// `fade_ms`: a talkback microphone is silent until someone talks.
     fn apply_input_mute(&self, index: usize, fade_ms: u32) {
         let spec = &self.spec.inputs[index];
         let controls = &self.inputs[index].controls;
         controls.fade_ms.store(fade_ms, Ordering::Relaxed);
         controls.muted.store(
-            spec.muted || (spec.talkback && !self.talk),
+            self.spec.is_muted(Target::Input(index)) || (spec.talkback && !self.talk),
             Ordering::Release,
         );
     }
@@ -940,7 +1001,20 @@ impl Running {
         text
     }
 
-    /// One line per input and bus with its settings.
+    /// One line per VCA with its settings and its members.
+    fn vca_lines(&self) -> impl Iterator<Item = String> + '_ {
+        self.spec.vcas.iter().map(|group| {
+            let inputs: Vec<usize> = group.inputs.iter().map(|input| input + 1).collect();
+            let buses: Vec<&str> = group
+                .buses
+                .iter()
+                .map(|&bus| self.buses[bus].name.as_str())
+                .collect();
+            vca::line(&group.name, group.gain_db, group.muted, &inputs, &buses)
+        })
+    }
+
+    /// One line per input, bus and VCA with its settings.
     fn show(&self) -> Vec<String> {
         let mut lines = Vec::with_capacity(self.inputs.len() + self.buses.len());
         for (index, (input, spec)) in self.inputs.iter().zip(&self.spec.inputs).enumerate() {
@@ -992,9 +1066,8 @@ impl Running {
                     self.buses[send.bus].name, send.gain_db
                 );
             }
-            if spec.muted {
-                line.push_str("  muted");
-            }
+            let by = self.spec.muted_by(Target::Input(index));
+            line.push_str(&vca::muted_words(spec.muted, &by));
             lines.push(line);
         }
         for (index, (bus, spec)) in self.buses.iter().zip(&self.spec.buses).enumerate() {
@@ -1032,11 +1105,11 @@ impl Running {
             if let Some(backup) = &spec.backup {
                 let _ = write!(line, "  backup {}", quoted(backup));
             }
-            if spec.muted {
-                line.push_str("  muted");
-            }
+            let by = self.spec.muted_by(Target::Bus(index));
+            line.push_str(&vca::muted_words(spec.muted, &by));
             lines.push(line);
         }
+        lines.extend(self.vca_lines());
         lines
     }
 }

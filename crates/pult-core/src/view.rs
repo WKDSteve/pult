@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::ramp::MAX_RAMP_MS;
+use crate::vca::{VcaChange, effective_gain_db, effective_mute};
 
 pub use crate::binding::{
     AddressError, BandParam, Binding, BusParam, InputParam, Value, action_gain,
@@ -41,6 +42,8 @@ pub struct MixerView {
     pub profile: Option<PathBuf>,
     /// The scenes of the route, in profile order.
     pub scenes: Vec<String>,
+    /// Its VCA groups, in profile order.
+    pub vcas: Vec<VcaView>,
     /// The MIDI controller, where someone runs one for this desk.
     pub midi: Option<crate::midi::MidiStatus>,
     /// Someone talks: the talkback microphones are open and the monitor buses dimmed.
@@ -658,6 +661,59 @@ pub enum Action {
     },
     /// Moves the input meters before or after the fader.
     SetMeterPoint(MeterPoint),
+    /// Sets the fader of a VCA in dB.
+    VcaGain {
+        /// Its index in [`MixerView::vcas`].
+        vca: usize,
+        /// The gain in dB.
+        db: f32,
+        /// Milliseconds to get there; 0 is at once.
+        ramp_ms: u32,
+    },
+    /// Mutes or unmutes a VCA; the mutes of its members stay as they are.
+    VcaMute {
+        /// Its index in [`MixerView::vcas`].
+        vca: usize,
+        /// Muted or not.
+        muted: bool,
+    },
+}
+
+/// A VCA group as an interface shows it: a fader over its members that carries no sound.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VcaView {
+    /// Its name, unique whatever the case.
+    pub name: String,
+    /// Its fader in dB, which its members play louder or quieter by.
+    pub gain_db: f32,
+    /// Muted: its members are silent.
+    pub muted: bool,
+    /// The inputs in it, by index.
+    pub inputs: Vec<usize>,
+    /// The buses in it, by index.
+    pub buses: Vec<usize>,
+}
+
+impl MixerView {
+    /// The names of the muted VCAs that silence input `input`, whatever its own mute says.
+    #[must_use]
+    pub fn input_muted_by(&self, input: usize) -> Vec<&str> {
+        self.muted_by(|vca| vca.inputs.contains(&input))
+    }
+
+    /// The names of the muted VCAs that silence bus `bus`, whatever its own mute says.
+    #[must_use]
+    pub fn bus_muted_by(&self, bus: usize) -> Vec<&str> {
+        self.muted_by(|vca| vca.buses.contains(&bus))
+    }
+
+    fn muted_by(&self, member: impl Fn(&VcaView) -> bool) -> Vec<&str> {
+        self.vcas
+            .iter()
+            .filter(|vca| vca.muted && member(vca))
+            .map(|vca| vca.name.as_str())
+            .collect()
+    }
 }
 
 impl Action {
@@ -674,6 +730,7 @@ impl Action {
             Self::InputGain { ramp_ms, .. }
             | Self::InputPan { ramp_ms, .. }
             | Self::BusGain { ramp_ms, .. }
+            | Self::VcaGain { ramp_ms, .. }
             | Self::Send { ramp_ms, .. } => *ramp_ms = ms,
             _ => return Err("only a gain, a send or a pan can ramp".to_owned()),
         }
@@ -861,6 +918,13 @@ impl FakeDesk {
                 events: Vec::new(),
                 profile: Some(PathBuf::from("pult.toml")),
                 scenes: vec!["Abend".to_owned(), "Laut".to_owned()],
+                vcas: vec![VcaView {
+                    name: "Musik".to_owned(),
+                    gain_db: 0.0,
+                    muted: false,
+                    inputs: vec![0, 2],
+                    buses: Vec::new(),
+                }],
                 midi: None,
             },
             frame: 0,
@@ -957,6 +1021,28 @@ impl FakeDesk {
             }
             _ => Err("not for the equalizer of an input".to_owned()),
         }
+    }
+
+    /// The fader or the mute of a VCA.
+    fn set_vca(&mut self, vca: usize, change: VcaChange) -> Result<Vec<String>, String> {
+        let Some(vca) = self.view.vcas.get_mut(vca) else {
+            return Err(format!("there is no VCA {}", vca + 1));
+        };
+        match change {
+            VcaChange::Gain(db, _) => vca.gain_db = check_gain(db)?,
+            VcaChange::Mute(muted) => vca.muted = muted,
+        }
+        Ok(vec![crate::vca::said(&vca.name, change)])
+    }
+
+    /// The gain and the mute input `input` plays at: its own with its VCAs.
+    fn input_plays(&self, input: usize) -> (f32, bool) {
+        let strip = &self.view.inputs[input];
+        let vcas = || self.view.vcas.iter().filter(|v| v.inputs.contains(&input));
+        (
+            effective_gain_db(strip.gain_db, vcas().map(|v| v.gain_db)),
+            effective_mute(strip.muted, vcas().map(|v| v.muted)),
+        )
     }
 
     /// The pan of `input`.
@@ -1283,9 +1369,10 @@ impl Desk for FakeDesk {
         let mut bus_levels: Vec<Vec<f32>> = vec![Vec::new(); self.view.buses.len()];
         for index in 0..self.view.inputs.len() {
             let source = self.source_db(index);
+            let (gain_db, muted) = self.input_plays(index);
             let input = &self.view.inputs[index];
-            let silent = input.muted || (soloing && !input.solo) || !input.present;
-            let fed = (!silent).then_some(source + input.gain_db);
+            let silent = muted || (soloing && !input.solo) || !input.present;
+            let fed = (!silent).then_some(source + gain_db);
             let peak = match self.view.meter_point {
                 MeterPoint::PreFader => input.present.then_some(source),
                 MeterPoint::PostFader => fed,
@@ -1415,6 +1502,8 @@ impl Desk for FakeDesk {
             Action::Send { input, bus, db, .. } => self.set_send(input, bus, Some(db), None),
             Action::SendPre { input, bus, pre } => self.set_send(input, bus, None, Some(pre)),
             Action::Route { input, bus, on } => self.set_route(input, bus, on),
+            Action::VcaGain { vca, db, ramp_ms } => self.set_vca(vca, VcaChange::Gain(db, ramp_ms)),
+            Action::VcaMute { vca, muted } => self.set_vca(vca, VcaChange::Mute(muted)),
             Action::Scene { name } => {
                 // The demo's scenes: one quieter with the microphone on, one with all up.
                 let (cable, microphone) = if name.eq_ignore_ascii_case("Abend") {

@@ -29,3 +29,4 @@ mod multiband;
 mod route_end;
 mod sends;
 mod sidechain;
+mod vca;

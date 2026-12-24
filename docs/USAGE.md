@@ -409,11 +409,41 @@ pult run --profile meinprofil.toml --log abend.csv
   buses = ["A1", "B1"]
   sends = [{ bus = "A1", gain_db = -4 }]   # das Gespräch im Stream etwas unter der eigenen Stimme
   ```
+- **VCA-Gruppen:** `[[vca]]` legt einen Fader über mehrere Eingänge und Busse, siehe unten.
 - **Szenen:** `[[scene]]` benennt einen Zustand des Mischpults, siehe unten.
 - **Tippfehler:** Unbekannte Schlüssel, Werte außerhalb der Bereiche und Busse, die es nicht gibt, sind Fehler mit
   Zeilenangabe; pult startet dann nicht.
 
 `--profile` lässt sich nicht mit `--from`, `--to`, `--latency-ms` oder `--input-latency-ms` kombinieren.
+
+### VCA-Gruppen
+
+Eine VCA ist ein Fader über mehrere Züge, ohne selbst Ton zu führen: Zieht man sie um 6 dB herunter, spielen alle ihre
+Mitglieder 6 dB leiser, und ihre eigenen Fader bleiben stehen.
+
+```toml
+[[vca]]
+name = "Band"
+inputs = [1, 2]              # Nummern der Eingänge, wie in input/2/gain
+buses = ["B1"]               # Namen der Busse; eine der beiden Listen reicht
+gain_db = 0                  # optional, -96 bis 24
+mute = false                 # optional
+```
+
+- **Pegel:** Ein Zug spielt mit seinem eigenen Fader plus der Summe seiner VCAs in dB; er darf in mehreren sein. Begrenzt
+  wird erst die Summe, auf -96 bis 24 dB. Steht der eigene Fader oder eine der VCAs ganz unten (-96), bleibt der Zug
+  still, egal was die anderen sagen.
+- **Mute:** Eine stumme VCA macht ihre Mitglieder stumm, stellt aber deren eigenen Mute nicht um: Danach ist nur wieder
+  zu hören, wer nicht selbst stumm ist. `show` nennt den Grund (`muted by vca Band`), und `unmute` sagt es dazu, wenn
+  ein Zug wegen einer VCA still bleibt.
+- **Sends:** Was nach dem Fader abgeht, geht mit; ein Send mit `pre = true` behält seinen Pegel. Ein Mute der VCA wirkt
+  auf Sends wie der des Zugs selbst. Solo vor dem Fader (`pfl`) hört den Zug ohne seine VCAs, Dim zieht am Bus zusätzlich
+  ab.
+- **Mitglieder** stehen im Profil und ändern sich im Lauf nicht. Eine VCA enthält keine anderen VCAs. Ein Eingang oder
+  Bus, den es nicht gibt, ein doppelter Name und eine VCA ohne Mitglieder sind Fehler mit Zeilenangabe.
+
+Bedient wird sie mit `vca band -6`, `vca band mute` und `vca band unmute` (Groß- und Kleinschreibung zählen nicht), von
+außen und vom MIDI-Controller über `vca/Band/gain` und `vca/Band/mute`. `save` schreibt ihren Stand ins Profil.
 
 ### Szenen
 
@@ -510,6 +540,7 @@ Unter der Statuszeile steht eine Eingabezeile (`> `). Dort nimmt pult Befehle an
 | `eq <Bus> on`, `eq <Bus> off` | den EQ eines Busses ein- oder ausschalten; die Bänder bleiben eingestellt |
 | `eq <Bus> <Band> gain <dB>`, `… freq <Hz>`, `… q <Breite>`, `… kind low\|bell\|high` | eine Einstellung eines der vier Bänder (siehe 5.), zum Beispiel `eq A1 2 gain 6` |
 | `route <Eingang> <Bus>`, `unroute <Eingang> <Bus>` | einen Eingang zusätzlich auf einen Bus legen, von ihm nehmen; der letzte Bus eines Eingangs bleibt (dafür `mute`) |
+| `vca <Name> <dB> [over <ms>]`, `vca <Name> mute`, `vca <Name> unmute` | Fader bzw. Mute einer VCA-Gruppe des Profils (siehe 5.) |
 | `scene <Name>`, `scenes` | zu einer Szene des Profils wechseln (siehe 5.), die Szenen auflisten |
 | `limit <Bus> on`, `limit <Bus> off` | den Limiter eines Busses ein- oder ausschalten |
 | `limit <Bus> <dB>`, `limit <Bus> look <ms>` | seine Decke (`limit A1 -3`) und seine Vorschau (`limit A1 look 2`, siehe 5.) |
@@ -549,9 +580,9 @@ pult show
 
 | Befehl | Wirkung |
 |---|---|
-| `pult gain`, `mute`, `unmute`, `solo`, `unsolo`, `pan`, `gate`, `comp`, `eq`, `limit`, `route`, `unroute`, `scene` | wie in der Eingabezeile (siehe 7.) |
+| `pult gain`, `mute`, `unmute`, `solo`, `unsolo`, `pan`, `gate`, `comp`, `eq`, `limit`, `route`, `unroute`, `vca`, `scene` | wie in der Eingabezeile (siehe 7.) |
 | `pult scenes` | die Szenen, je eine Zeile |
-| `pult show` | Eingänge, Busse und Szenen; `pult show --json` den ganzen Zustand für Programme |
+| `pult show` | Eingänge, Busse, VCAs und Szenen; `pult show --json` den ganzen Zustand für Programme |
 | `pult save` | in das Profil speichern, aus dem die Route kam; eine andere Datei geht von außen nicht |
 | `pult open` | die Fernbedienung im Browser öffnen, `pult open --print` nennt nur den Link |
 | `pult stop` | die Route beenden, wie Enter in ihr oder Beenden im Fenster; läuft keine, ist das kein Fehler |

@@ -46,6 +46,8 @@
 //! limit <bus> look <ms>  its lookahead, 0 to 5: how gently it turns down, and how much later the
 //!                        sound leaves the bus
 //! route <input> <bus>    send an input to a bus too; unroute <input> <bus> takes it off
+//! vca <name> <dB>        the fader of a VCA group: its members play that much louder or quieter
+//! vca <name> mute|unmute silences the members of a VCA group, or lets them back
 //! scene <name>           change to a scene of the profile; scenes lists them
 //! learn <target>         the next movement on the MIDI controller binds it; unlearn takes it off
 //! show                   current gains, mutes and pans
@@ -70,6 +72,7 @@ use crate::multiband::{BAND_WORDS, MultibandChange};
 use crate::select::{SelectError, select};
 use crate::sidechain::SidechainChange;
 use crate::strip::{HPF_RANGE_HZ, LPF_RANGE_HZ, StripChange};
+use crate::vca::VcaChange;
 
 /// An input or a bus of the running route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,6 +153,8 @@ pub enum Command {
     Send(usize, usize, f32, u32),
     /// Takes the send of a crossing (input, bus) before the input's fader (true) or after it.
     SendPre(usize, usize, bool),
+    /// Changes the fader or the mute of the VCA of this name.
+    Vca(String, VcaChange),
     /// Changes to the scene of this name.
     Scene(String),
     /// Lists the scenes.
@@ -231,6 +236,9 @@ automix <input> on|off
 send <input> <bus> <dB>
                      the level of that crossing, -60 to 12 (send 2 B1 -6): a mix of its own
                      per bus; send <input> <bus> pre|post takes it before or after the fader
+vca <name> <dB>      the fader of a VCA group of the profile (vca drums -6): its members play that
+                     much louder or quieter, their own faders stay; vca <name> mute|unmute
+                     silences them all, a member that is muted itself stays so
 scene <name>         change to a scene of the profile; scenes lists them
 learn <address>      the next movement on the MIDI controller binds it (learn input/1/gain,
                      learn scene/abend); unlearn <address> takes it off
@@ -239,7 +247,7 @@ save <file>          write the current state as a profile
 quit                 stop (an empty line too)
 A target is an input number (1), a unique part of its name or label (cable), a bus name (A1)
 or a unique part of a bus label (boxen).
-A gain or pan can take its time: gain A1 -6 over 500 gets there in 500 ms.";
+A gain, a VCA or a pan can take its time: gain A1 -6 over 500 gets there in 500 ms.";
 
 /// Why a line is not a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -353,6 +361,7 @@ pub fn parse<S: AsRef<str>>(
             Ok(Command::Route(input, bus, on))
         }
         "send" => send(rest, names),
+        "vca" => vca(rest),
         "monitor" => monitor(rest, names),
         "dim" | "talkback" | "talk" | "pfl" => monitoring(&keyword.to_lowercase(), rest, names),
         "automix" => automix(rest, names),
@@ -718,6 +727,22 @@ fn monitor<S: AsRef<str>>(rest: &[&str], names: Names<'_, S>) -> Result<Command,
     }
 }
 
+/// `vca <name> <dB> [over <ms>]` or `vca <name> mute|unmute`; the name may have several words.
+/// The mixer resolves it, as it does the name of a scene.
+fn vca(rest: &[&str]) -> Result<Command, ParseError> {
+    let usage = "vca <name> <dB> [over <ms>], or vca <name> mute|unmute";
+    if let [name @ .., word] = rest
+        && !name.is_empty()
+        && (word.eq_ignore_ascii_case("mute") || word.eq_ignore_ascii_case("unmute"))
+    {
+        let muted = word.eq_ignore_ascii_case("mute");
+        return Ok(Command::Vca(name.join(" "), VcaChange::Mute(muted)));
+    }
+    let (rest, ramp_ms) = split_ramp(rest)?;
+    let (name, db) = split_value(rest, usage)?;
+    Ok(Command::Vca(name, VcaChange::Gain(db, ramp_ms)))
+}
+
 /// `send <input> <bus> <dB> [over <ms>]` or `send <input> <bus> pre|post`.
 fn send<S: AsRef<str>>(rest: &[&str], names: Names<'_, S>) -> Result<Command, ParseError> {
     let usage = "usage: send <input> <bus> <dB> [over <ms>], or send <input> <bus> pre|post";
@@ -1024,6 +1049,40 @@ mod tests {
 
     fn bad(line: &str) -> String {
         parse(line, &INPUTS, &BUSES, &NO_LABELS).expect_err(line).0
+    }
+
+    #[test]
+    fn a_vca_takes_a_name_of_several_words_and_a_gain_or_a_mute() {
+        let parse = |line: &str| parse::<&str>(line, &[], &[], &[]);
+        let vca = |name: &str, change| Ok(Command::Vca(name.to_owned(), change));
+        assert_eq!(
+            parse("vca Drums -6"),
+            vca("Drums", VcaChange::Gain(-6.0, 0))
+        );
+        assert_eq!(
+            parse("VCA all voices -6 over 500"),
+            vca("all voices", VcaChange::Gain(-6.0, 500))
+        );
+        // A number may end a name: the last word is the value.
+        assert_eq!(
+            parse("vca Drums 2 -6"),
+            vca("Drums 2", VcaChange::Gain(-6.0, 0))
+        );
+        assert_eq!(parse("vca Drums mute"), vca("Drums", VcaChange::Mute(true)));
+        assert_eq!(
+            parse("vca mute UNMUTE"),
+            vca("mute", VcaChange::Mute(false))
+        );
+        for bad in [
+            "vca",
+            "vca Drums",
+            "vca -6",
+            "vca mute",
+            "vca Drums loud",
+            "vca Drums nan",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

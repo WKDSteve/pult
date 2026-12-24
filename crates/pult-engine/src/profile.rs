@@ -86,6 +86,14 @@
 //! process = "Spotify"          # instead of device: the sound of a program
 //! buses = ["A1"]
 //!
+//! [[vca]]                      # optional: a fader over several inputs and buses, without a sound
+//!                              # of its own; they play that much louder or quieter
+//! name = "Band"                # `vca band -6`, `vca band mute`
+//! inputs = [1, 2]              # their places in the route, as in input/2/gain
+//! buses = ["A1"]               # optional; one of the two lists names a member
+//! gain_db = 0                  # optional
+//! mute = false                 # optional
+//!
 //! [[scene]]
 //! name = "abend"               # `scene abend` changes to it
 //! blend_ms = 500               # optional, how long the change takes
@@ -110,6 +118,7 @@ use std::ops::RangeInclusive;
 use std::path::Path;
 
 use serde::Deserialize;
+use toml::Spanned;
 
 use std::fmt::Write as _;
 
@@ -126,6 +135,7 @@ use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value};
 use crate::live::quoted;
 use crate::{
     BusSpec, Error, InputKind, InputSpec, RouteSpec, SceneBus, SceneInput, SceneSpec, SendSpec,
+    VcaSpec,
 };
 
 /// Buffering per input when a profile or the command line names none.
@@ -166,6 +176,23 @@ struct File {
     input: Vec<InputEntry>,
     #[serde(default)]
     scene: Vec<SceneEntry>,
+    #[serde(default)]
+    vca: Vec<VcaEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VcaEntry {
+    // Each with its place in the text, so an error can name the line.
+    name: Spanned<String>,
+    #[serde(default)]
+    inputs: Vec<Spanned<usize>>,
+    #[serde(default)]
+    buses: Vec<Spanned<String>>,
+    #[serde(default)]
+    gain_db: f32,
+    #[serde(default)]
+    mute: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -842,13 +869,17 @@ pub fn parse(text: &str) -> Result<RouteSpec, ProfileError> {
         scenes.push(scene);
     }
 
-    let spec = RouteSpec {
+    let mut spec = RouteSpec {
         inputs,
         buses,
         latency_ms,
         scenes,
         pfl: file.pfl,
+        vcas: Vec::with_capacity(file.vca.len()),
     };
+    for entry in file.vca {
+        vca(text, entry, &mut spec)?;
+    }
     spec.validate().map_err(|err| match err {
         Error::InvalidRoute(why) => ProfileError(why),
         other => ProfileError(other.to_string()),
@@ -856,7 +887,74 @@ pub fn parse(text: &str) -> Result<RouteSpec, ProfileError> {
     Ok(spec)
 }
 
-/// The limiter of `bus` in a profile: only what differs from how it starts.
+/// The line of `text` that byte `at` is in, from 1.
+fn line_of(text: &str, at: usize) -> usize {
+    text.get(..at)
+        .map_or(1, |before| before.matches('\n').count() + 1)
+}
+
+/// Reads the VCA `entry` of the profile `text` into `spec`, whose inputs and buses are there.
+fn vca(text: &str, entry: VcaEntry, spec: &mut RouteSpec) -> Result<(), ProfileError> {
+    let line = line_of(text, entry.name.span().start);
+    let name = entry.name.into_inner();
+    let mut inputs = Vec::with_capacity(entry.inputs.len());
+    for number in entry.inputs {
+        let line = line_of(text, number.span().start);
+        let number = number.into_inner();
+        if number == 0 || number > spec.inputs.len() {
+            return fail(format!(
+                "line {line}: vca \"{name}\": there is no input {number}; inputs are 1 to {}",
+                spec.inputs.len()
+            ));
+        }
+        inputs.push(number - 1);
+    }
+    let mut buses = Vec::with_capacity(entry.buses.len());
+    for bus in entry.buses {
+        let line = line_of(text, bus.span().start);
+        let bus = bus.into_inner();
+        let Some(index) = spec.buses.iter().position(|known| known.name == bus) else {
+            let known: Vec<&str> = spec.buses.iter().map(|bus| bus.name.as_str()).collect();
+            return fail(format!(
+                "line {line}: vca \"{name}\": there is no bus \"{bus}\"; buses: {}",
+                known.join(", ")
+            ));
+        };
+        buses.push(index);
+    }
+    spec.vcas.push(VcaSpec {
+        name,
+        inputs,
+        buses,
+        gain_db: entry.gain_db,
+        muted: entry.mute,
+    });
+    match spec.vca_problem(spec.vcas.len() - 1) {
+        Some(why) => fail(format!("line {line}: {why}")),
+        None => Ok(()),
+    }
+}
+
+/// The `[[vca]]` tables of `spec`.
+fn render_vcas(text: &mut String, spec: &RouteSpec) {
+    for vca in &spec.vcas {
+        let _ = write!(text, "\n[[vca]]\nname = {}\n", quoted(&vca.name));
+        if !vca.inputs.is_empty() {
+            let numbers: Vec<String> = vca.inputs.iter().map(|i| (i + 1).to_string()).collect();
+            let _ = writeln!(text, "inputs = [{}]", numbers.join(", "));
+        }
+        if !vca.buses.is_empty() {
+            let names: Vec<String> = vca
+                .buses
+                .iter()
+                .map(|&bus| quoted(&spec.buses[bus].name))
+                .collect();
+            let _ = writeln!(text, "buses = [{}]", names.join(", "));
+        }
+        let _ = writeln!(text, "gain_db = {}\nmute = {}", vca.gain_db, vca.muted);
+    }
+}
+
 /// The bus compressor of `entry`, checked: knob, mix in percent, sidechain filter in Hz.
 fn bus_comp_of(entry: &BusEntry) -> Result<(f32, f32, f32), ProfileError> {
     let (low, high) = pult_core::buscomp::HPF_HZ;
@@ -992,6 +1090,7 @@ pub fn render(spec: &RouteSpec) -> String {
     for input in &spec.inputs {
         render_input(&mut text, spec, input);
     }
+    render_vcas(&mut text, spec);
     for scene in &spec.scenes {
         let _ = write!(text, "\n[[scene]]\nname = {}\n", quoted(&scene.name));
         if scene.blend_ms > 0 {
@@ -1382,6 +1481,23 @@ fn set_bus(table: &mut Table, bus: &BusSpec) {
     }
 }
 
+/// The faders and mutes of the VCAs into their tables. A run neither makes one nor changes who is
+/// in it, and [`merge`] compares the outcome in any case. A file without VCAs stays without.
+fn set_vcas(file: &mut DocumentMut, spec: &RouteSpec) -> Option<()> {
+    if spec.vcas.is_empty() {
+        return Some(());
+    }
+    let vcas = file.get_mut("vca")?.as_array_of_tables_mut()?;
+    if vcas.len() != spec.vcas.len() {
+        return None;
+    }
+    for (table, vca) in vcas.iter_mut().zip(&spec.vcas) {
+        set_number(table, "gain_db", vca.gain_db);
+        set_switch(table, "mute", vca.muted);
+    }
+    Some(())
+}
+
 /// The merge itself; `None` when `existing` is not a profile of these buses and inputs.
 fn merged(existing: &str, spec: &RouteSpec) -> Option<String> {
     let mut file: DocumentMut = existing.parse().ok()?;
@@ -1474,6 +1590,7 @@ fn merged(existing: &str, spec: &RouteSpec) -> Option<String> {
         set_sidechain(table, &input.sidechain);
         set_deess(table, input.deess);
     }
+    set_vcas(&mut file, spec)?;
     // The parser reads line ends as \n; a Windows file keeps its own.
     let text = file.to_string();
     Some(if existing.contains("\r\n") {
@@ -2393,6 +2510,109 @@ mod tests {
         assert_eq!(merge(&TWO_BUSES.replace("Headset", "Boxen"), &spec), fresh);
         assert_eq!(merge(EXAMPLE, &spec), fresh);
         assert_eq!(merge(&TWO_BUSES.replace("CABLE", "VAIO"), &spec), fresh);
+    }
+
+    const VCAS: &str = r#"# The desk of the band.
+[[bus]]
+name = "A1"
+device = "Speakers"
+
+[[bus]]
+name = "B1"
+device = "Headset"
+
+[[input]]
+device = "Drums"
+buses = ["A1"]
+
+[[input]]
+device = "Bass"
+buses = ["A1", "B1"]
+
+[[vca]]
+name = "Rhythm section" # both of them
+inputs = [1, 2]
+gain_db = -3 # as on the record
+
+[[vca]]
+name = "Out"
+buses = ["B1"]
+mute = true
+"#;
+
+    #[test]
+    fn vcas_are_read_rendered_and_merged() {
+        let mut spec = parse(VCAS).expect("valid");
+        assert_eq!(spec.vcas[0].name, "Rhythm section");
+        assert_eq!(spec.vcas[0].inputs, [0, 1]);
+        assert_eq!(spec.vcas[1].buses, [1]);
+        assert!(spec.vcas[1].muted && !spec.vcas[0].muted);
+        assert_eq!(parse(&render(&spec)).as_ref(), Ok(&spec));
+        assert_eq!(merge(VCAS, &spec), VCAS);
+
+        spec.vcas[0].gain_db = -4.5;
+        spec.vcas[0].muted = true;
+        spec.vcas[1].muted = false;
+        let merged = merge(VCAS, &spec);
+        assert_eq!(parse(&merged).as_ref(), Ok(&spec));
+        assert_eq!(parse(&render(&spec)).as_ref(), Ok(&spec));
+        let wanted = VCAS
+            .replace(
+                "gain_db = -3 # as on the record\n",
+                "gain_db = -4.5 # as on the record\nmute = true\n",
+            )
+            .replace("[\"B1\"]\nmute = true\n", "[\"B1\"]\nmute = false\n");
+        assert_eq!(merged, wanted);
+    }
+
+    #[test]
+    fn a_profile_without_vcas_is_saved_as_it_was() {
+        let old = &VCAS[..VCAS.find("[[vca]]").expect("a vca")];
+        let spec = parse(old).expect("valid");
+        assert_eq!(merge(old, &spec), old);
+        assert!(!render(&spec).contains("vca"));
+        let windows = old.replace('\n', "\r\n");
+        assert_eq!(merge(&windows, &spec), windows);
+    }
+
+    #[test]
+    fn a_vca_that_does_not_fit_is_refused_with_its_line() {
+        let refused = |from: &str, to: &str| {
+            assert!(VCAS.contains(from), "{from}");
+            error(&VCAS.replacen(from, to, 1))
+        };
+        // The name of the first VCA is in line 19, its inputs in line 20; the second in line 24.
+        let why = refused("inputs = [1, 2]", "inputs = [1, 3]");
+        assert_eq!(
+            why,
+            "line 20: vca \"Rhythm section\": there is no input 3; inputs are 1 to 2"
+        );
+        assert!(refused("inputs = [1, 2]", "inputs = [0]").starts_with("line 20: "));
+        let several = refused("inputs = [1, 2]", "inputs = [\n  1,\n  9,\n]");
+        assert!(several.starts_with("line 22: "), "{several}");
+        let why = refused("buses = [\"B1\"]\nmute", "buses = [\"B7\"]\nmute");
+        assert_eq!(
+            why,
+            "line 25: vca \"Out\": there is no bus \"B7\"; buses: A1, B1"
+        );
+        let why = refused("\"Out\"", "\"rhythm  SECTION\"");
+        assert!(
+            why.starts_with("line 24: ") && why.contains("twice"),
+            "{why}"
+        );
+        for (from, to, part) in [
+            ("[1, 2]", "[1, 1]", "input 1 twice"),
+            ("inputs = [1, 2]\n", "", "has no members"),
+            ("\"Rhythm section\"", "\" \"", "needs a name"),
+            ("\"Rhythm section\"", "\"a\\nb\"", "one line"),
+            ("gain_db = -3", "gain_db = 30", "gain_db must be"),
+            ("gain_db = -3", "gain_db = nan", "gain_db must be"),
+        ] {
+            let why = refused(from, to);
+            assert!(why.starts_with("line 19: "), "{why}");
+            assert!(why.contains(part), "{why}");
+        }
+        assert!(refused("inputs = [1, 2]", "input = [1, 2]").contains("unknown field"));
     }
 
     #[test]

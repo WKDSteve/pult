@@ -169,6 +169,15 @@ impl BandParam {
     }
 }
 
+/// A parameter of a VCA.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VcaParam {
+    /// Its fader.
+    Gain,
+    /// Its mute.
+    Mute,
+}
+
 /// One parameter of the mixer, by index into the view's inputs and buses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Binding {
@@ -201,6 +210,8 @@ pub enum Binding {
     Talk,
     /// Whether solo on a monitor bus listens before the fader (PFL) instead of after it: `pfl`.
     Pfl,
+    /// A parameter of a VCA: `vca/<name>/gain`, `vca/<name>/mute`.
+    Vca(usize, VcaParam),
 }
 
 /// The value of a parameter.
@@ -251,6 +262,8 @@ pub enum AddressError {
     NoInput(String),
     /// No such bus in the route.
     NoBus(String),
+    /// No such VCA in the route.
+    NoVca(String),
     /// The input or bus has no such parameter.
     NoParam(String),
 }
@@ -261,6 +274,7 @@ impl fmt::Display for AddressError {
             Self::Malformed(address) => write!(f, "not an address: {address}"),
             Self::NoInput(input) => write!(f, "no input {input}"),
             Self::NoBus(bus) => write!(f, "no bus {bus}"),
+            Self::NoVca(vca) => write!(f, "no vca {vca}"),
             Self::NoParam(param) => write!(f, "no parameter {param}"),
         }
     }
@@ -333,7 +347,7 @@ impl Binding {
             return Ok(Self::Bus(index, param));
         }
         let (first, last) = match kind {
-            "bus" => rest.rsplit_once('/'),
+            "bus" | "vca" => rest.rsplit_once('/'),
             _ => rest.split_once('/'),
         }
         .ok_or_else(malformed)?;
@@ -358,6 +372,7 @@ impl Binding {
                 };
                 Ok(Self::Bus(bus(name)?, param))
             }
+            ("vca", name, param) => Self::parse_vca(name, param, view),
             ("matrix", number, name) => Ok(Self::Route {
                 input: input(number)?,
                 bus: bus(name)?,
@@ -372,6 +387,18 @@ impl Binding {
             }),
             _ => Err(malformed()),
         }
+    }
+
+    /// `vca/<name>/<param>`; the name in any case.
+    fn parse_vca(name: &str, param: &str, view: &MixerView) -> Result<Self, AddressError> {
+        let param = match param {
+            "gain" => VcaParam::Gain,
+            "mute" => VcaParam::Mute,
+            other => return Err(AddressError::NoParam(other.to_owned())),
+        };
+        crate::vca::find(name, view.vcas.iter().map(|vca| &vca.name))
+            .map(|index| Self::Vca(index, param))
+            .map_err(|_| AddressError::NoVca(name.to_owned()))
     }
 
     /// The address in `view`; `None` when the view has no such input or bus.
@@ -440,6 +467,13 @@ impl Binding {
             Self::SendPre { input: i, bus: b } => format!("sendpre/{}/{}", input(i)?, bus(b)?),
             Self::Talk => "talk".to_owned(),
             Self::Pfl => "pfl".to_owned(),
+            Self::Vca(index, param) => {
+                let param = match param {
+                    VcaParam::Gain => "gain",
+                    VcaParam::Mute => "mute",
+                };
+                format!("vca/{}/{param}", view.vcas.get(index)?.name)
+            }
         })
     }
 
@@ -522,6 +556,13 @@ impl Binding {
             }
             Self::Talk => Value::Switch(view.talk),
             Self::Pfl => Value::Switch(view.pfl),
+            Self::Vca(index, param) => {
+                let vca = view.vcas.get(index)?;
+                match param {
+                    VcaParam::Gain => Value::Gain(vca.gain_db),
+                    VcaParam::Mute => Value::Switch(vca.muted),
+                }
+            }
         })
     }
 
@@ -631,8 +672,8 @@ impl Binding {
         })
     }
 
-    /// [`Self::write`] for what belongs to listening and talking: dim and talkback; and for the
-    /// sidechain and the de-esser of an input.
+    /// [`Self::write`] for what belongs to listening and talking: dim and talkback; for a VCA; and
+    /// for the sidechain and the de-esser of an input.
     fn write_monitoring(self, value: Value) -> Option<Action> {
         Some(match (self, value) {
             (Self::Input(input, InputParam::Deess(param)), Value::Deess(change))
@@ -653,6 +694,14 @@ impl Binding {
                 Action::BusDimLevel { bus, db }
             }
             (Self::Talk, Value::Switch(on)) => Action::Talk { on },
+            (Self::Vca(vca, VcaParam::Gain), Value::Gain(db)) => Action::VcaGain {
+                vca,
+                db: action_gain(db),
+                ramp_ms: 0,
+            },
+            (Self::Vca(vca, VcaParam::Mute), Value::Switch(muted)) => {
+                Action::VcaMute { vca, muted }
+            }
             (Self::Pfl, Value::Switch(on)) => Action::Pfl { on },
             (Self::Input(input, InputParam::Eq), Value::Switch(on)) => {
                 Action::InputEq { input, on }
@@ -686,7 +735,10 @@ impl Binding {
     pub fn title(self, view: &MixerView) -> String {
         let input = |index: usize| view.inputs.get(index).map_or("", InputView::shown_name);
         let bus = |index: usize| view.buses.get(index).map_or("", BusView::shown_name);
+        let vca = |index: usize| view.vcas.get(index).map_or("", |vca| vca.name.as_str());
         match self {
+            Self::Vca(index, VcaParam::Gain) => vca(index).to_owned(),
+            Self::Vca(index, VcaParam::Mute) => format!("{} mute", vca(index)),
             Self::Input(index, InputParam::Mute) => format!("{} mute", input(index)),
             Self::Input(index, InputParam::Solo) => format!("{} solo", input(index)),
             Self::Input(index, InputParam::Gate) => format!("{} gate", input(index)),
@@ -901,6 +953,8 @@ mod tests {
     /// Every kind of address, with what it reads and how it writes.
     fn every_kind() -> Vec<(&'static str, Binding)> {
         vec![
+            ("vca/Musik/gain", Binding::Vca(0, VcaParam::Gain)),
+            ("vca/Musik/mute", Binding::Vca(0, VcaParam::Mute)),
             ("input/2/gain", Binding::Input(1, InputParam::Gain)),
             ("input/2/mute", Binding::Input(1, InputParam::Mute)),
             ("input/2/solo", Binding::Input(1, InputParam::Solo)),

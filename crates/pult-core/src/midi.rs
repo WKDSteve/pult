@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::binding::{BandParam, Binding, BusParam, InputParam, Value};
+use crate::binding::{BandParam, Binding, BusParam, InputParam, Value, VcaParam};
 use crate::eq::{EQ_FREQ_HZ, EQ_GAIN_DB, EQ_Q};
 use crate::limiter::{LIMIT_CEILING_DB, LIMIT_LOOKAHEAD_MS};
 use crate::protocol::{Op, OpValue};
@@ -279,6 +279,7 @@ impl Param {
         Ok(match binding {
             Binding::Input(_, InputParam::Gain)
             | Binding::Bus(_, BusParam::Gain)
+            | Binding::Vca(_, VcaParam::Gain)
             | Binding::Send { .. } => Self::Gain(binding),
             Binding::Input(_, InputParam::Pan) => Self::Pan(binding),
             Binding::Input(_, InputParam::Gate | InputParam::Comp)
@@ -358,7 +359,8 @@ impl Param {
             | Binding::Route { .. }
             | Binding::SendPre { .. }
             | Binding::Talk
-            | Binding::Pfl => Self::Switch(binding),
+            | Binding::Pfl
+            | Binding::Vca(_, VcaParam::Mute) => Self::Switch(binding),
             Binding::Input(_, InputParam::Meter) | Binding::Bus(_, BusParam::Meter) => {
                 return Err(format!("{target} can only be read"));
             }

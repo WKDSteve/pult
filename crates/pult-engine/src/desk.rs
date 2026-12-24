@@ -7,6 +7,8 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use pult_core::control::{Command, Target};
+use pult_core::vca::VcaChange;
+use pult_core::view::VcaView;
 use pult_core::{
     Action, BusView, Desk, Dropouts, EventKind, EventView, InputView, LoudnessView, MeterPoint,
     MixerView, Reply, RingView, SendView, SourceKind, linear_to_db,
@@ -76,6 +78,15 @@ impl EngineDesk {
                 .store(soloing && !solo, Ordering::Release);
             input.controls.soloed.store(solo, Ordering::Release);
         }
+    }
+
+    /// The change of the VCA at `index`; a command names it.
+    fn vca(&mut self, index: usize, change: VcaChange) -> Reply {
+        let Some(vca) = self.running.spec.vcas.get(index) else {
+            return Err(format!("there is no vca {}", index + 1));
+        };
+        let name = vca.name.clone();
+        self.running.apply(&Command::Vca(name, change))
     }
 
     /// What the route does itself: every action but the three of the desk (solo, the meter
@@ -168,6 +179,8 @@ impl EngineDesk {
             } => self.running.send(input, bus, db, ramp_ms),
             Action::SendPre { input, bus, pre } => self.running.send_pre(input, bus, pre),
             Action::Scene { name } => self.running.scene(&name),
+            Action::VcaGain { vca, db, ramp_ms } => self.vca(vca, VcaChange::Gain(db, ramp_ms)),
+            Action::VcaMute { vca, muted } => self.vca(vca, VcaChange::Mute(muted)),
             Action::InputSolo { .. } | Action::SetMeterPoint(_) | Action::SaveProfile { .. } => {
                 Err("that is for the desk, not for the route".to_owned())
             }
@@ -271,6 +284,16 @@ fn input_view(input: &crate::RunningInput, spec: &crate::InputSpec, solo: bool) 
         peak_db: peak_db(peak),
         drift_ppm: drift,
         dropouts,
+    }
+}
+
+fn vca_view(spec: &crate::VcaSpec) -> VcaView {
+    VcaView {
+        name: spec.name.clone(),
+        gain_db: spec.gain_db,
+        muted: spec.muted,
+        inputs: spec.inputs.clone(),
+        buses: spec.buses.clone(),
     }
 }
 
@@ -418,6 +441,7 @@ impl Desk for EngineDesk {
             midi: None,
             talk: running.is_talking(),
             pfl: running.is_pfl(),
+            vcas: running.spec.vcas.iter().map(vca_view).collect(),
         }
     }
 

@@ -41,8 +41,10 @@ use assert_no_alloc::assert_no_alloc;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, SupportedStreamConfig};
 use pult_core::EQ_BANDS;
+use pult_core::control::Target;
 use pult_core::eq::BandChange;
 use pult_core::limiter::LimitSettings;
+use pult_core::vca::effective_gain_db;
 use pult_core::{
     AutomixGroup, Band, BusHandle, Counter, DriftControl, InputConfig, InputControls, InputStage,
     InputStats, Mixer, MixerInput, SelectError, Sine, connect_with, db_to_linear, ramp::Glide,
@@ -590,6 +592,21 @@ pub struct SceneSpec {
     pub buses: Vec<SceneBus>,
 }
 
+/// A VCA group: a fader and a mute over its members, which keep their own ([`pult_core::vca`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct VcaSpec {
+    /// Its name, unique whatever the case.
+    pub name: String,
+    /// The inputs in it, by index.
+    pub inputs: Vec<usize>,
+    /// The buses in it, by index.
+    pub buses: Vec<usize>,
+    /// Its fader in dB, which its members play louder or quieter by.
+    pub gain_db: f32,
+    /// Muted: its members are silent.
+    pub muted: bool,
+}
+
 /// What to route: inputs, buses and which input feeds which bus.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RouteSpec {
@@ -604,9 +621,105 @@ pub struct RouteSpec {
     pub scenes: Vec<SceneSpec>,
     /// Solo on a monitor bus listens before the fader (PFL) instead of after it (AFL).
     pub pfl: bool,
+    /// The VCA groups over its inputs and buses.
+    pub vcas: Vec<VcaSpec>,
 }
 
 impl RouteSpec {
+    /// The gain input `index` plays at in dB: its own fader with its VCAs.
+    #[must_use]
+    pub fn input_gain_db(&self, index: usize) -> f32 {
+        let vcas = self.vcas.iter().filter(|vca| vca.inputs.contains(&index));
+        effective_gain_db(self.inputs[index].gain_db, vcas.map(|vca| vca.gain_db))
+    }
+
+    /// The gain bus `index` plays at in dB: its own fader with its VCAs, dim not counted.
+    #[must_use]
+    pub fn bus_gain_db(&self, index: usize) -> f32 {
+        let vcas = self.vcas.iter().filter(|vca| vca.buses.contains(&index));
+        effective_gain_db(self.buses[index].gain_db, vcas.map(|vca| vca.gain_db))
+    }
+
+    /// The names of the muted VCAs that silence `target`, whatever its own mute says.
+    #[must_use]
+    pub fn muted_by(&self, target: Target) -> Vec<&str> {
+        self.vcas
+            .iter()
+            .filter(|vca| {
+                vca.muted
+                    && match target {
+                        Target::Input(index) => vca.inputs.contains(&index),
+                        Target::Bus(index) => vca.buses.contains(&index),
+                    }
+            })
+            .map(|vca| vca.name.as_str())
+            .collect()
+    }
+
+    /// Whether `target` is muted, by itself or by a VCA. Talkback is not counted.
+    #[must_use]
+    pub fn is_muted(&self, target: Target) -> bool {
+        let own = match target {
+            Target::Input(index) => self.inputs[index].muted,
+            Target::Bus(index) => self.buses[index].muted,
+        };
+        own || !self.muted_by(target).is_empty()
+    }
+
+    /// Why the VCA at `index` does not fit this route, if it does not.
+    pub(crate) fn vca_problem(&self, index: usize) -> Option<String> {
+        let vca = &self.vcas[index];
+        let folded = pult_core::vca::folded(&vca.name);
+        if folded.is_empty() {
+            return Some("a vca needs a name".to_owned());
+        }
+        let name = &vca.name;
+        if name.chars().any(char::is_control) {
+            return Some(format!("vca {name:?}: its name must be one line of text"));
+        }
+        let before = &self.vcas[..index];
+        if before
+            .iter()
+            .any(|other| pult_core::vca::folded(&other.name) == folded)
+        {
+            return Some(format!("vca \"{name}\" is defined twice"));
+        }
+        if !profile::GAIN_DB.contains(&vca.gain_db) {
+            return Some(format!(
+                "vca \"{name}\": gain_db must be {} to {}, not {}",
+                profile::GAIN_DB.start(),
+                profile::GAIN_DB.end(),
+                vca.gain_db
+            ));
+        }
+        if vca.inputs.is_empty() && vca.buses.is_empty() {
+            return Some(format!(
+                "vca \"{name}\" has no members; name some in inputs or buses"
+            ));
+        }
+        for (members, there, what) in [
+            (&vca.inputs, self.inputs.len(), "input"),
+            (&vca.buses, self.buses.len(), "bus"),
+        ] {
+            for (place, &member) in members.iter().enumerate() {
+                if member >= there {
+                    return Some(format!("vca \"{name}\": there is no {what} {}", member + 1));
+                }
+                if members[..place].contains(&member) {
+                    return Some(format!(
+                        "vca \"{name}\" names {what} {} twice",
+                        if what == "bus" {
+                            self.buses[member].name.clone()
+                        } else {
+                            (member + 1).to_string()
+                        }
+                    ));
+                }
+            }
+        }
+        None
+    }
+
     /// Checks what does not need a device: at least one input and one bus, every input
     /// routed to existing buses, each at most once, and scenes that name only what is there.
     ///
@@ -707,6 +820,9 @@ impl RouteSpec {
             if !fits {
                 return invalid(format!("scene \"{}\" does not fit the route", scene.name));
             }
+        }
+        if let Some(why) = (0..self.vcas.len()).find_map(|index| self.vca_problem(index)) {
+            return invalid(why);
         }
         Ok(())
     }
@@ -1566,6 +1682,8 @@ struct Rings<'a> {
     automix_next: usize,
     /// The key board of the route, one cell per input, in their order ([`pult_core::duck`]).
     keys: Arc<pult_core::duck::KeyBoard>,
+    /// The route itself: what an input plays at depends on its VCAs too.
+    spec: &'a RouteSpec,
 }
 
 /// The automix group of `spec`: one member for every input, so any can be taken into it while
@@ -1641,7 +1759,11 @@ fn make_rings(
     rings: &mut Rings<'_>,
 ) -> (InputFeed, RunningInput) {
     let controls = Arc::new(InputControls::default());
-    controls.gain.store(db_to_linear(input.gain_db));
+    // The spec's place of this input: they are made in its order.
+    let place = rings.automix_next;
+    controls
+        .gain
+        .store(db_to_linear(rings.spec.input_gain_db(place)));
     controls.pan.store(input.pan);
     controls.gate.set_simple(input.gate);
     controls.compressor.set_simple(input.comp);
@@ -1654,9 +1776,10 @@ fn make_rings(
         ..pult_core::limiter::LimitSettings::INPUT
     });
     // A talkback microphone is silent until someone talks.
-    controls
-        .muted
-        .store(input.muted || input.talkback, Ordering::Relaxed);
+    controls.muted.store(
+        rings.spec.is_muted(Target::Input(place)) || input.talkback,
+        Ordering::Relaxed,
+    );
     {
         let index = rings.automix_next;
         rings.automix_next += 1;
@@ -1724,10 +1847,17 @@ fn make_rings(
     (InputFeed { stage, captures }, running)
 }
 
-/// Sets the controls of a bus as the spec says.
-fn set_up_bus(handle: &BusHandle, bus: &BusSpec) {
-    handle.controls.gain.store(db_to_linear(bus.gain_db));
-    handle.controls.muted.store(bus.muted, Ordering::Relaxed);
+/// Sets the controls of bus `index` as the spec says.
+fn set_up_bus(handle: &BusHandle, spec: &RouteSpec, index: usize) {
+    let bus = &spec.buses[index];
+    handle
+        .controls
+        .gain
+        .store(db_to_linear(spec.bus_gain_db(index)));
+    handle
+        .controls
+        .muted
+        .store(spec.is_muted(Target::Bus(index)), Ordering::Relaxed);
     handle.controls.eq.set_all(bus.eq_on, &bus.eq);
     handle.controls.limiter.set_all(bus.limit);
     let comp = &handle.controls.comp;
@@ -1768,11 +1898,10 @@ pub fn start(spec: &RouteSpec) -> Result<Running, Error> {
         automix: automix_group(spec),
         automix_next: 0,
         keys: key_board(spec),
+        spec,
     };
-    let mut found_inputs = Vec::with_capacity(spec.inputs.len());
-    for input in &spec.inputs {
-        found_inputs.push(find_input(&host, input, &mut rings)?);
-    }
+    let found = |input| find_input(&host, input, &mut rings);
+    let found_inputs = (spec.inputs.iter().map(found)).collect::<Result<Vec<_>, _>>()?;
 
     let mut slots = Vec::with_capacity(spec.inputs.len() + spec.buses.len());
     let mut opening = Vec::with_capacity(slots.capacity());
@@ -1803,7 +1932,7 @@ pub fn start(spec: &RouteSpec) -> Result<Running, Error> {
             }
             Err(_) => None,
         };
-        set_up_bus(&handle, bus);
+        set_up_bus(&handle, spec, buses.len());
         let mut slot = Slot::new(Role::Output, &bus.device, Feed::Bus(Box::new(mixer)), now);
         slot.backup.clone_from(&bus.backup);
         slots.push(slot);
@@ -2123,6 +2252,7 @@ mod tests {
             latency_ms: 40,
             scenes: Vec::new(),
             pfl: false,
+            vcas: Vec::new(),
         }
     }
 

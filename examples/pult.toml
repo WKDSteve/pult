@@ -62,6 +62,16 @@ mute = true
 # gate = 3
 # comp = 4
 
+# A VCA is one fader over several inputs and buses; their own faders stay as they are
+# (`vca band -6`, `vca band mute`).
+#
+# [[vca]]
+# name = "Band"
+# inputs = [1, 2]            # places in the route, from 1
+# buses = ["A1"]             # one of the two lists is enough
+# gain_db = 0
+# mute = false
+
 # A scene changes values while the route runs (`scene abend`), without opening a device and
 # without a dropout. It names only what differs; remove the # to try.
 # [[scene]]
