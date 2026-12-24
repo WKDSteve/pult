@@ -4,7 +4,9 @@
 //! start it on signing in (`options`).
 //!
 //! A release build is a window program: no console window opens with it. Text for the
-//! command line goes to the terminal it was started from (`ffi`).
+//! command line goes to the terminal it was started from; without one (the Start menu, the
+//! start with Windows) an error that ends the start is shown in a message box
+//! (`appkit_core::console`).
 //!
 //! `pult-app --uninstall` (Windows) removes the install the program is part of; it is what the
 //! entry in Settings > Apps runs (`uninstall`).
@@ -24,6 +26,7 @@ mod uninstall;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, CentralPanel, Frame, ViewportCommand};
@@ -45,6 +48,9 @@ static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisable
 /// The desk is asked for a view about 30 times a second, as the contract expects; a view also
 /// lets the engine look for lost devices.
 const FRAME: Duration = Duration::from_millis(33);
+
+/// Whose message it is, on stderr and as the title of a message box.
+const TITLE: &str = "pult-app";
 
 struct App {
     /// The profile from the command line, opened again on "Try again".
@@ -463,12 +469,34 @@ fn later_start(start: &Start, shown: bool) -> (Option<&'static str>, ExitCode) {
     }
 }
 
+/// Shows a panic of the calling thread (the one of the window) in a message box when nobody reads
+/// stderr. Every other thread keeps the usual hook: the box blocks the thread that panicked until
+/// somebody closes it, and the engine waits for its threads when a route ends.
+fn report_panics_of_this_thread() {
+    let usual = std::panic::take_hook();
+    appkit_core::console::report_panics(TITLE);
+    let shown = std::panic::take_hook();
+    let window = std::thread::current().id();
+    std::panic::set_hook(Box::new(move |info| {
+        by_thread(window, &*shown, &*usual)(info);
+    }));
+}
+
+/// `on` when the calling thread is `thread`, else `off`.
+fn by_thread<'a, F: ?Sized>(thread: ThreadId, on: &'a F, off: &'a F) -> &'a F {
+    if std::thread::current().id() == thread {
+        on
+    } else {
+        off
+    }
+}
+
 fn main() -> ExitCode {
     // The entry in Settings > Apps: the program removes its own install and never opens the
     // console window (see `uninstall`).
     #[cfg(windows)]
     if std::env::args().skip(1).any(|arg| arg == "--uninstall") {
-        ffi::attach_parent_console();
+        appkit_core::console::attach_parent();
         return uninstall::run(&uninstall::PRODUCT, std::env::args().skip(1));
     }
     // `--check-start`: would the window start? One line, no window, no device, no claim of the
@@ -488,7 +516,7 @@ fn main() -> ExitCode {
         start,
         Ok(Start::Profile(_) | Start::Demo | Start::Nothing | Start::Tray)
     ) {
-        ffi::attach_parent_console();
+        appkit_core::console::attach_parent();
     }
     let start = match start {
         Ok(Start::Help) => {
@@ -501,7 +529,7 @@ fn main() -> ExitCode {
         }
         Ok(start) => start,
         Err(err) => {
-            eprintln!("pult-app: {err}\n\n{USAGE}");
+            appkit_core::console::report(TITLE, &format!("{err}\n\n{USAGE}"));
             return ExitCode::from(2);
         }
     };
@@ -514,11 +542,16 @@ fn main() -> ExitCode {
         let shown = ffi::ask_to_show(ffi::SHOW, Duration::from_secs(3));
         let (note, code) = later_start(&start, shown);
         if let Some(note) = note {
-            ffi::attach_parent_console();
-            eprintln!("pult-app: {note}");
+            appkit_core::console::attach_parent();
+            if code == ExitCode::SUCCESS {
+                eprintln!("{TITLE}: {note}");
+            } else {
+                appkit_core::console::report(TITLE, note);
+            }
         }
         return code;
     };
+    report_panics_of_this_thread();
     let (settings, note) = Stored::load(settings::default_path());
     let viewport = egui::ViewportBuilder::default()
         .with_title("pult")
@@ -546,8 +579,8 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            ffi::attach_parent_console();
-            eprintln!("pult-app: {err}");
+            appkit_core::console::attach_parent();
+            appkit_core::console::report(TITLE, &format!("the window did not open: {err}"));
             ExitCode::FAILURE
         }
     }
@@ -570,6 +603,14 @@ mod tests {
         let (note, code) = later_start(&Start::Nothing, false);
         assert!(note.unwrap().contains("did not answer"));
         assert_eq!(code, ExitCode::FAILURE);
+    }
+
+    #[test]
+    fn only_the_thread_of_the_window_stops_for_a_message_box() {
+        let window = std::thread::current().id();
+        assert_eq!(by_thread(window, "box", "stderr"), "box");
+        let engine = std::thread::spawn(move || by_thread(window, "box", "stderr"));
+        assert_eq!(engine.join().unwrap(), "stderr");
     }
 
     #[test]

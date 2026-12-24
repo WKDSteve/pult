@@ -1,5 +1,5 @@
-//! The Windows calls of the window that have no safe wrapper: the console of the terminal,
-//! the one instance per session, and the start with Windows.
+//! The Windows calls of the window that have no safe wrapper: the one instance per session,
+//! and the start with Windows.
 //!
 //! This is the only module of `pult-app` with `unsafe` code; it belongs to the binary, the
 //! library forbids `unsafe` outright. Every block names the condition it relies on.
@@ -11,7 +11,6 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError, HANDLE, WAIT_OBJECT_0,
 };
-use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 use windows::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_SZ, RRF_NOEXPAND, RRF_RT_ANY, RegDeleteKeyValueW, RegGetValueW,
     RegSetKeyValueW,
@@ -33,17 +32,6 @@ pub const SHOW: &str = r"Local\pult-app.show";
 /// Where Windows looks for what to start when the user signs in, and pult's value there.
 pub const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 pub const RUN_VALUE: &str = "pult";
-
-/// Lets `println!` and `eprintln!` reach the terminal `pult-app` was started from.
-///
-/// A release build is a window program and gets no console of its own, so `--help` and errors
-/// of the command line would go nowhere. Without a parent console (a double click, the tray)
-/// this does nothing; output redirected to a file or pipe keeps going there.
-pub fn attach_parent_console() {
-    // SAFETY: AttachConsole takes no pointers and changes only which console the process
-    // writes to; it fails, harmlessly, when there is no parent console or the process has one.
-    let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
-}
 
 /// A handle closed when dropped.
 #[derive(Debug)]

@@ -29,9 +29,6 @@ pub const RUN_VALUE: &str = if MACOS {
 
 const MACOS: bool = cfg!(target_os = "macos");
 
-/// A program started from a terminal has that terminal already.
-pub fn attach_parent_console() {}
-
 /// The claim of this process on being the one instance, held while it lives.
 #[derive(Debug)]
 pub struct Instance {

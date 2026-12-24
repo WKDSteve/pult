@@ -607,6 +607,9 @@ Update behält deine Wahl, eine Deinstallation nimmt den Wert mit.
 
 ## Fehlermeldungen
 
+Aus einem Terminal gestartet, schreibt das Fenster seine Meldungen dorthin. Aus dem Startmenü oder mit der Anmeldung
+gestartet, zeigt es unter Windows einen Fehler, der den Start beendet, in einem Meldungsfenster.
+
 | Meldung | Ursache und Abhilfe |
 |---|---|
 | `no device matches "…"` | Name falsch geschrieben oder Gerät nicht angesteckt: `pult devices` |
@@ -624,6 +627,7 @@ Update behält deine Wahl, eine Deinstallation nimmt den Wert mit.
 | `note: no control interface: …` | die Steuerschnittstelle läuft nicht, meist weil ein anderer pult sie hat; der Ton läuft trotzdem |
 | `not done: …` | ein Befehl während des Laufs passte nicht (Tippfehler, Wert außerhalb des Bereichs); nichts wurde geändert |
 | `no running program matches "…"` | das Programm läuft nicht oder heißt anders: `pult programs` |
+| `the window did not open: …` | die Grafikausgabe ließ sich nicht starten: Grafiktreiber aktualisieren; `pult run` läuft auch ohne Fenster |
 | `capturing …: …` | Windows hat die Aufnahme des Programms abgelehnt (älter als Windows 10 2004, oder ein Windows 10, das sie erst ab Build 20348 kennt?) |
 
 Exit-Codes: 0 fertig, 1 Fehler beim Öffnen oder im Lauf, 2 falscher Aufruf.
