@@ -259,7 +259,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
         with:
           repository: WKDSteve/testing.nvim
-          ref: ccafc7940ca7c34b40bfe54eacd3c749962ba7cb
+          ref: 43fe621175e6104de5caffcf9c111d38b2e1d6ef
           path: .deps/testing.nvim
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
