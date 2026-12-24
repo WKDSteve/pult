@@ -128,7 +128,8 @@ Verschwindet ein Gerät während des Laufs (USB gezogen, in Windows deaktiviert,
   Ruhezustand noch einmal verschwindet. Beim Wechsel ist der Bus kurz still.
 - Das Ersatzgerät darf eine andere Kanalzahl haben und unter Windows auch eine andere übliche Abtastrate, Windows rechnet
   dann um. Auf anderen Systemen muss das Gerät die Rate des Busses selbst anbieten.
-- Das Ersatzgerät darf nicht das Gerät eines Busses sein, auch nicht das eigene unter einem anderen Namensteil, und beim Start muss weiterhin das eigene Gerät da sein.
+- Das Ersatzgerät darf nicht das Gerät eines Busses sein, auch nicht das eigene unter einem anderen Namensteil,
+  und beim Start muss weiterhin das eigene Gerät da sein.
 - Lautstärke, EQ und Limiter des Busses gelten auf dem Ersatz unverändert: vorher prüfen, ob er dort nicht zu laut ist.
 
 ### Mehr Eingänge mischen
