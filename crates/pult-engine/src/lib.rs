@@ -1013,8 +1013,10 @@ impl Running {
                 });
                 // The backup takes over at once. A lost backup waits for the next look, which
                 // starts with the bus's own device.
-                if own && let Some(Ok(change)) = self.take_backup(index) {
-                    changes.push(change);
+                match own.then(|| self.take_backup(index)).flatten() {
+                    Some(Ok(change)) => changes.push(change),
+                    Some(Err(err)) => changes.extend(self.refuse(index, self.label(index), &err)),
+                    None => {}
                 }
             } else if self.slots[index].retry_due(now) {
                 match self.reopen(index) {
@@ -1062,16 +1064,13 @@ impl Running {
     fn open_backup(&mut self, index: usize, wanted: &str) -> Result<Change, Error> {
         let (bus, host) = self.device_bus(index)?;
         let (device, name, config) = find_device(host, Role::Output, wanted)?;
-        // Another bus plays there, or will when its device is back.
-        let others = self.slots[self.inputs.len()..].iter().zip(&self.buses);
-        for (other, (slot, running)) in others.enumerate() {
-            if other != bus && (slot.own_name == name || (running.present && slot.name == name)) {
-                return Err(Error::InvalidRoute(format!(
-                    "its backup {name} belongs to bus {}",
-                    running.name
-                )));
-            }
-        }
+        let slots = self.slots[self.inputs.len()..].iter();
+        let users = slots.zip(&self.buses).map(|(slot, running)| BackupUser {
+            bus: &running.name,
+            own: &slot.own_name,
+            playing: running.present.then_some(slot.name.as_str()),
+        });
+        backup_is_free(&name, bus, users)?;
         let config = at_rate(&device, &name, config, self.buses[bus].sample_rate)?;
         let source = Source::Device {
             device: &device,
@@ -1256,6 +1255,60 @@ fn is_absent(err: &Error) -> bool {
             ..
         }
     )
+}
+
+/// A bus as [`backup_is_free`] sees it.
+struct BackupUser<'a> {
+    bus: &'a str,
+    /// The full name of its own device.
+    own: &'a str,
+    /// The device it plays on now.
+    playing: Option<&'a str>,
+}
+
+/// Refuses `name` as the backup of the bus `index` when it is the device of a bus, this one
+/// included, or another bus plays there. The profile's names are parts of the full ones, so two
+/// that look different may mean one device; only here the full names are known.
+fn backup_is_free<'a>(
+    name: &str,
+    index: usize,
+    users: impl Iterator<Item = BackupUser<'a>>,
+) -> Result<(), Error> {
+    let users: Vec<_> = users.collect();
+    let taken = users
+        .iter()
+        .enumerate()
+        .find(|(other, user)| user.own == name || (*other != index && user.playing == Some(name)));
+    let Some((other, user)) = taken else {
+        return Ok(());
+    };
+    let whose = if other == index {
+        "is its own device".to_owned()
+    } else {
+        format!("belongs to bus {}", user.bus)
+    };
+    let bus = users[index].bus;
+    Err(Error::InvalidRoute(format!(
+        "bus {bus}: its backup {name} {whose}"
+    )))
+}
+
+/// Checks the backups that are plugged in at the start with [`backup_is_free`]; one that is not,
+/// or does not open, is looked at when it is needed.
+fn check_backups(host: &cpal::Host, spec: &RouteSpec, found: &[FoundBus]) -> Result<(), Error> {
+    for (index, bus) in spec.buses.iter().enumerate() {
+        let Some(backup) = &bus.backup else { continue };
+        let Ok((_, name, _)) = find_device(host, Role::Output, backup) else {
+            continue;
+        };
+        let users = spec.buses.iter().zip(found).map(|(bus, found)| BackupUser {
+            bus: &bus.name,
+            own: &found.name,
+            playing: None,
+        });
+        backup_is_free(&name, index, users)?;
+    }
+    Ok(())
 }
 
 /// Refuses a device whose rate is not the one its buffers were made for.
@@ -1673,6 +1726,7 @@ pub fn start(spec: &RouteSpec) -> Result<Running, Error> {
     let now = Instant::now();
 
     let found_buses = find_buses(&host, spec)?;
+    check_backups(&host, spec, &found_buses)?;
     let bus_rates: Vec<u32> = found_buses.iter().map(|b| b.config.sample_rate()).collect();
 
     let mut bus_inputs: Vec<Vec<MixerInput>> = spec.buses.iter().map(|_| Vec::new()).collect();
@@ -1891,6 +1945,36 @@ mod tests {
             spec.buses[0].backup = Some(backup.into());
             assert!(invalid(&spec).contains(why), "{backup}");
         }
+    }
+
+    #[test]
+    fn a_backup_that_turns_out_to_be_a_buses_device_is_refused_with_the_reason() {
+        // Bus A1 plays on its own device; A2 plays on its backup, its own device is gone.
+        let users = || {
+            [
+                ("A1", "Speakers (Focusrite USB Audio)", None),
+                ("A2", "Headset (Two)", Some("Monitor (Three)")),
+            ]
+            .map(|(bus, own, playing)| BackupUser { bus, own, playing })
+            .into_iter()
+        };
+        let refused = |name, index| {
+            let err = backup_is_free(name, index, users()).expect_err(name);
+            err.to_string()
+        };
+        // device = "Focusrite", backup = "USB Audio": two names in the profile, one device.
+        assert!(
+            refused("Speakers (Focusrite USB Audio)", 0)
+                .contains("bus A1: its backup Speakers (Focusrite USB Audio) is its own device")
+        );
+        assert!(
+            refused("Headset (Two)", 0)
+                .contains("bus A1: its backup Headset (Two) belongs to bus A2")
+        );
+        assert!(refused("Monitor (Three)", 0).contains("belongs to bus A2"));
+        // A2 stays where it plays, and a device nobody uses is free.
+        assert!(backup_is_free("Monitor (Three)", 1, users()).is_ok());
+        assert!(backup_is_free("Another (Four)", 0, users()).is_ok());
     }
 
     /// The whole way with real streams: the own device fails, the backup takes over, the own one
