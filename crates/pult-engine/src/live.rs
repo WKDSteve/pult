@@ -190,6 +190,7 @@ impl Running {
                 self.send(*input, *bus, *gain_db, *ramp_ms)
             }
             Command::SendPre(input, bus, pre) => self.send_pre(*input, *bus, *pre),
+            Command::Safe(target, on) => Ok(self.safe(*target, *on)),
             Command::Vca(name, change) => self.vca(name, *change),
             Command::Scene(name) => self.scene(name),
             Command::Scenes => Ok(vec![self.scene_names()]),
@@ -261,25 +262,49 @@ impl Running {
                     ));
                 }
                 check_ramp(ramp_ms)?;
-                self.spec.vcas[index].gain_db = gain_db;
-                for &input in &self.spec.vcas[index].inputs {
-                    self.apply_input_gain(input, ramp_ms);
-                }
-                for &bus in &self.spec.vcas[index].buses {
-                    self.apply_bus_gain(bus, ramp_ms);
-                }
+                self.set_vca_gain(index, gain_db, ramp_ms);
             }
             VcaChange::Mute(muted) => {
-                self.spec.vcas[index].muted = muted;
-                for &input in &self.spec.vcas[index].inputs {
-                    self.apply_input_mute(input, 0);
-                }
-                for &bus in &self.spec.vcas[index].buses {
-                    self.apply_bus_mute(bus, 0);
-                }
+                self.set_vca_mute(index, muted, 0);
             }
+            VcaChange::Safe(on) => self.spec.vcas[index].recall_safe = on,
         }
         Ok(vec![vca::said(&self.spec.vcas[index].name, change)])
+    }
+
+    /// Sets the fader of VCA `index`, reached in `ramp_ms`; the range is the caller's to check.
+    fn set_vca_gain(&mut self, index: usize, gain_db: f32, ramp_ms: u32) {
+        self.spec.vcas[index].gain_db = gain_db;
+        for &input in &self.spec.vcas[index].inputs {
+            self.apply_input_gain(input, ramp_ms);
+        }
+        for &bus in &self.spec.vcas[index].buses {
+            self.apply_bus_gain(bus, ramp_ms);
+        }
+    }
+
+    /// Mutes or unmutes VCA `index`, its members fading for `fade_ms`.
+    fn set_vca_mute(&mut self, index: usize, muted: bool, fade_ms: u32) {
+        self.spec.vcas[index].muted = muted;
+        for &input in &self.spec.vcas[index].inputs {
+            self.apply_input_mute(input, fade_ms);
+        }
+        for &bus in &self.spec.vcas[index].buses {
+            self.apply_bus_mute(bus, fade_ms);
+        }
+    }
+
+    /// Makes `target` recall safe, or no longer.
+    fn safe(&mut self, target: Target, on: bool) -> Vec<String> {
+        match target {
+            Target::Input(index) => self.spec.inputs[index].recall_safe = on,
+            Target::Bus(index) => self.spec.buses[index].recall_safe = on,
+        }
+        vec![format!(
+            "{}: {}",
+            self.target_label(target),
+            vca::safe_words(on)
+        )]
     }
 
     /// The gain of input `index` as its fader and its VCAs say, reached in `ramp_ms`.
@@ -483,17 +508,73 @@ impl Running {
             return Err(format!("no scene \"{name}\"; {}", self.scene_names()));
         };
         self.apply_scene(&scene);
-        Ok(vec![format!(
-            "scene {}{}",
-            scene.name,
-            over(scene.blend_ms)
-        )])
+        let mut said = vec![format!("scene {}{}", scene.name, over(scene.blend_ms))];
+        said.extend(self.scene_left_alone(&scene));
+        said.extend(self.scene_moved_anyway(&scene));
+        Ok(said)
     }
 
-    /// Sets all values of `scene`, which the profile checked against this route.
+    /// Whom `scene` names but leaves alone, being recall safe.
+    fn scene_left_alone(&self, scene: &SceneSpec) -> Option<String> {
+        let inputs = scene.inputs.iter().map(|change| change.input);
+        let inputs = inputs.filter(|&index| self.spec.inputs[index].recall_safe);
+        let buses = scene.buses.iter().map(|change| change.bus);
+        let buses = buses.filter(|&index| self.spec.buses[index].recall_safe);
+        let vcas = scene.vcas.iter().map(|change| &self.spec.vcas[change.vca]);
+        let vcas = vcas.filter(|vca| vca.recall_safe);
+        let left: Vec<String> = (inputs.map(Target::Input))
+            .chain(buses.map(Target::Bus))
+            .map(|target| self.target_label(target))
+            .chain(vcas.map(|vca| format!("vca {}", vca.name)))
+            .collect();
+        (!left.is_empty()).then(|| format!("left alone, recall safe: {}", left.join(", ")))
+    }
+
+    /// The recall safe members of the VCAs `scene` moves: their own settings stay, but they are
+    /// heard with their VCAs, so what they play at changes all the same.
+    fn scene_moved_anyway(&self, scene: &SceneSpec) -> Vec<String> {
+        let moved = scene.vcas.iter().map(|change| &self.spec.vcas[change.vca]);
+        let moved = moved.filter(|vca| !vca.recall_safe);
+        moved
+            .filter_map(|vca| {
+                let inputs = vca.inputs.iter().copied();
+                let inputs = inputs.filter(|&index| self.spec.inputs[index].recall_safe);
+                let buses = vca.buses.iter().copied();
+                let buses = buses.filter(|&index| self.spec.buses[index].recall_safe);
+                let members: Vec<String> = (inputs.map(Target::Input))
+                    .chain(buses.map(Target::Bus))
+                    .map(|target| self.target_label(target))
+                    .collect();
+                (!members.is_empty()).then(|| {
+                    format!(
+                        "recall safe, but still following vca {}: {}",
+                        vca.name,
+                        members.join(", ")
+                    )
+                })
+            })
+            .collect()
+    }
+
+    /// Sets all values of `scene`, which the profile checked against this route, but of what is
+    /// recall safe.
     fn apply_scene(&mut self, scene: &SceneSpec) {
         let blend = scene.blend_ms;
+        for change in &scene.vcas {
+            if self.spec.vcas[change.vca].recall_safe {
+                continue;
+            }
+            if let Some(gain_db) = change.gain_db {
+                self.set_vca_gain(change.vca, gain_db, blend);
+            }
+            if let Some(muted) = change.muted {
+                self.set_vca_mute(change.vca, muted, blend);
+            }
+        }
         for change in &scene.inputs {
+            if self.spec.inputs[change.input].recall_safe {
+                continue;
+            }
             let target = Target::Input(change.input);
             if let Some(gain_db) = change.gain_db {
                 self.set_gain(target, gain_db, blend);
@@ -534,6 +615,9 @@ impl Running {
             );
         }
         for change in &scene.buses {
+            if self.spec.buses[change.bus].recall_safe {
+                continue;
+            }
             let target = Target::Bus(change.bus);
             if let Some(gain_db) = change.gain_db {
                 self.set_gain(target, gain_db, blend);

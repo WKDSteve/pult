@@ -11,6 +11,8 @@
 //! label = "Boxen"              # optional, what the window calls it
 //! gain_db = 0                  # optional
 //! mute = false                 # optional
+//! recall_safe = false          # optional: true lets scenes leave the bus alone; the same key on
+//!                              # an input and a VCA
 //! automix = false              # optional: one of the microphones that share one gain
 //! automix_weight_db = 0        # optional, -12 to 12: its priority in the automixer
 //! sends = [{ bus = "A1", gain_db = -6, pre = true }]
@@ -102,6 +104,10 @@
 //! input = 2                    # its place in the route, as in input/2/gain
 //! gain_db = -12                # only what differs; also pan, mute, gate, comp, buses
 //!
+//! [[scene.vca]]
+//! vca = "Band"
+//! gain_db = -6                 # also mute
+//!
 //! [[scene.bus]]
 //! bus = "A1"
 //! mute = false                 # also gain_db, eq_on
@@ -134,8 +140,8 @@ use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value};
 
 use crate::live::quoted;
 use crate::{
-    BusSpec, Error, InputKind, InputSpec, RouteSpec, SceneBus, SceneInput, SceneSpec, SendSpec,
-    VcaSpec,
+    BusSpec, Error, InputKind, InputSpec, RouteSpec, SceneBus, SceneInput, SceneSpec, SceneVca,
+    SendSpec, VcaSpec,
 };
 
 /// Buffering per input when a profile or the command line names none.
@@ -193,6 +199,8 @@ struct VcaEntry {
     gain_db: f32,
     #[serde(default)]
     mute: bool,
+    #[serde(default)]
+    recall_safe: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -205,6 +213,16 @@ struct SceneEntry {
     input: Vec<SceneInputEntry>,
     #[serde(default)]
     bus: Vec<SceneBusEntry>,
+    #[serde(default)]
+    vca: Vec<SceneVcaEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SceneVcaEntry {
+    vca: String,
+    gain_db: Option<f32>,
+    mute: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -244,6 +262,8 @@ struct BusEntry {
     gain_db: f32,
     #[serde(default)]
     mute: bool,
+    #[serde(default)]
+    recall_safe: bool,
     eq_on: Option<bool>,
     limit_on: Option<bool>,
     limit_db: Option<f32>,
@@ -300,6 +320,8 @@ struct InputEntry {
     comp: f32,
     #[serde(default)]
     mute: bool,
+    #[serde(default)]
+    recall_safe: bool,
     #[serde(default)]
     automix: bool,
     #[serde(default)]
@@ -584,7 +606,8 @@ fn scene_bands(
 }
 
 /// The scene `entry` against what the route has; `count` is its number of inputs.
-fn scene(entry: SceneEntry, count: usize, buses: &[BusSpec]) -> Result<SceneSpec, ProfileError> {
+fn scene(entry: SceneEntry, route: &RouteSpec) -> Result<SceneSpec, ProfileError> {
+    let (count, buses) = (route.inputs.len(), &route.buses);
     if entry.name.is_empty() || entry.name != entry.name.trim() {
         return fail(format!(
             "scene \"{}\": a name must not be empty or start or end with a space",
@@ -598,7 +621,7 @@ fn scene(entry: SceneEntry, count: usize, buses: &[BusSpec]) -> Result<SceneSpec
             entry.blend_ms
         ));
     }
-    if entry.input.is_empty() && entry.bus.is_empty() {
+    if entry.input.is_empty() && entry.bus.is_empty() && entry.vca.is_empty() {
         return fail(format!("{what} changes nothing"));
     }
     let mut inputs: Vec<SceneInput> = Vec::with_capacity(entry.input.len());
@@ -641,7 +664,37 @@ fn scene(entry: SceneEntry, count: usize, buses: &[BusSpec]) -> Result<SceneSpec
         blend_ms: entry.blend_ms,
         inputs,
         buses: scene_buses,
+        vcas: scene_vcas(&what, entry.vca, &route.vcas)?,
     })
+}
+
+/// What a scene (`what`) changes of the VCAs of the route.
+fn scene_vcas(
+    what: &str,
+    entries: Vec<SceneVcaEntry>,
+    vcas: &[VcaSpec],
+) -> Result<Vec<SceneVca>, ProfileError> {
+    let mut changes: Vec<SceneVca> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let vca = pult_core::vca::find(&entry.vca, vcas.iter().map(|vca| &vca.name))
+            .map_err(|why| ProfileError(format!("{what}: {why}")))?;
+        let place = format!("{what}, vca {}", vcas[vca].name);
+        if changes.iter().any(|known| known.vca == vca) {
+            return fail(format!("{what} names vca {} twice", vcas[vca].name));
+        }
+        if let Some(gain_db) = entry.gain_db {
+            check_gain(&place, gain_db)?;
+        }
+        if entry.gain_db.is_none() && entry.mute.is_none() {
+            return fail(format!("{place} changes nothing"));
+        }
+        changes.push(SceneVca {
+            vca,
+            gain_db: entry.gain_db,
+            muted: entry.mute,
+        });
+    }
+    Ok(changes)
 }
 
 /// Refuses a buffering outside [`LATENCY_MS`].
@@ -717,6 +770,7 @@ fn inputs(entries: Vec<InputEntry>, buses: &[BusSpec]) -> Result<Vec<InputSpec>,
             gate: entry.gate,
             comp: entry.comp,
             muted: entry.mute,
+            recall_safe: entry.recall_safe,
             automix: entry.automix,
             automix_weight_db: {
                 if !(-12.0..=12.0).contains(&entry.automix_weight_db) {
@@ -815,6 +869,7 @@ fn buses(entries: Vec<BusEntry>) -> Result<Vec<BusSpec>, ProfileError> {
             label: entry.label,
             gain_db: entry.gain_db,
             muted: entry.mute,
+            recall_safe: entry.recall_safe,
             eq_on: entry.eq_on.unwrap_or(true),
             eq,
             limit,
@@ -857,28 +912,27 @@ pub fn parse(text: &str) -> Result<RouteSpec, ProfileError> {
 
     let buses = minus_buses(buses, &inputs)?;
 
-    let mut scenes: Vec<SceneSpec> = Vec::with_capacity(file.scene.len());
-    for entry in file.scene {
-        let scene = scene(entry, inputs.len(), &buses)?;
-        if scenes
-            .iter()
-            .any(|known| known.name.eq_ignore_ascii_case(&scene.name))
-        {
-            return fail(format!("scene \"{}\" is defined twice", scene.name));
-        }
-        scenes.push(scene);
-    }
-
     let mut spec = RouteSpec {
         inputs,
         buses,
         latency_ms,
-        scenes,
+        scenes: Vec::with_capacity(file.scene.len()),
         pfl: file.pfl,
         vcas: Vec::with_capacity(file.vca.len()),
     };
     for entry in file.vca {
         vca(text, entry, &mut spec)?;
+    }
+    for entry in file.scene {
+        let scene = scene(entry, &spec)?;
+        if spec
+            .scenes
+            .iter()
+            .any(|known| known.name.eq_ignore_ascii_case(&scene.name))
+        {
+            return fail(format!("scene \"{}\" is defined twice", scene.name));
+        }
+        spec.scenes.push(scene);
     }
     spec.validate().map_err(|err| match err {
         Error::InvalidRoute(why) => ProfileError(why),
@@ -928,6 +982,7 @@ fn vca(text: &str, entry: VcaEntry, spec: &mut RouteSpec) -> Result<(), ProfileE
         buses,
         gain_db: entry.gain_db,
         muted: entry.mute,
+        recall_safe: entry.recall_safe,
     });
     match spec.vca_problem(spec.vcas.len() - 1) {
         Some(why) => fail(format!("line {line}: {why}")),
@@ -952,6 +1007,9 @@ fn render_vcas(text: &mut String, spec: &RouteSpec) {
             let _ = writeln!(text, "buses = [{}]", names.join(", "));
         }
         let _ = writeln!(text, "gain_db = {}\nmute = {}", vca.gain_db, vca.muted);
+        if vca.recall_safe {
+            text.push_str("recall_safe = true\n");
+        }
     }
 }
 
@@ -1063,6 +1121,9 @@ pub fn render(spec: &RouteSpec) -> String {
         if !bus.eq_on {
             text.push_str("eq_on = false\n");
         }
+        if bus.recall_safe {
+            text.push_str("recall_safe = true\n");
+        }
         if bus.monitor {
             text.push_str("monitor = true\n");
         }
@@ -1092,56 +1153,66 @@ pub fn render(spec: &RouteSpec) -> String {
     }
     render_vcas(&mut text, spec);
     for scene in &spec.scenes {
-        let _ = write!(text, "\n[[scene]]\nname = {}\n", quoted(&scene.name));
-        if scene.blend_ms > 0 {
-            let _ = writeln!(text, "blend_ms = {}", scene.blend_ms);
-        }
-        for input in &scene.inputs {
-            let _ = write!(text, "\n[[scene.input]]\ninput = {}\n", input.input + 1);
-            render_changes(&mut text, input.gain_db, input.pan, input.muted);
-            for (key, amount) in [("gate", input.gate), ("comp", input.comp)] {
-                if let Some(amount) = amount {
-                    let _ = writeln!(text, "{key} = {amount}");
-                }
-            }
-            if let Some(buses) = &input.buses {
-                let names: Vec<String> = buses
-                    .iter()
-                    .map(|&bus| quoted(&spec.buses[bus].name))
-                    .collect();
-                let _ = writeln!(text, "buses = [{}]", names.join(", "));
-            }
-            if let Some(on) = input.automix {
-                let _ = writeln!(text, "automix = {on}");
-            }
-            if !input.sends.is_empty() {
-                let _ = writeln!(text, "sends = [{}]", render_sends(spec, &input.sends));
+        render_scene(&mut text, spec, scene);
+    }
+    text
+}
+
+/// The `[[scene]]` table of `scene` with what it changes.
+fn render_scene(text: &mut String, spec: &RouteSpec, scene: &SceneSpec) {
+    let _ = write!(text, "\n[[scene]]\nname = {}\n", quoted(&scene.name));
+    if scene.blend_ms > 0 {
+        let _ = writeln!(text, "blend_ms = {}", scene.blend_ms);
+    }
+    for input in &scene.inputs {
+        let _ = write!(text, "\n[[scene.input]]\ninput = {}\n", input.input + 1);
+        render_changes(text, input.gain_db, input.pan, input.muted);
+        for (key, amount) in [("gate", input.gate), ("comp", input.comp)] {
+            if let Some(amount) = amount {
+                let _ = writeln!(text, "{key} = {amount}");
             }
         }
-        for bus in &scene.buses {
-            let name = quoted(&spec.buses[bus.bus].name);
-            let _ = write!(text, "\n[[scene.bus]]\nbus = {name}\n");
-            render_changes(&mut text, bus.gain_db, None, bus.muted);
-            if let Some(on) = bus.eq_on {
-                let _ = writeln!(text, "eq_on = {on}");
-            }
-            for settings in bus.eq.chunk_by(|a, b| a.0 == b.0) {
-                let _ = write!(text, "\n[[scene.bus.eq]]\nband = {}\n", settings[0].0 + 1);
-                for (_, setting) in settings {
-                    let _ = match setting {
-                        BandChange::Kind(kind) => {
-                            writeln!(text, "kind = {}", quoted(kind.word()))
-                        }
-                        BandChange::Freq(hz) => writeln!(text, "freq_hz = {hz}"),
-                        BandChange::Gain(db) => writeln!(text, "gain_db = {db}"),
-                        BandChange::Q(q) => writeln!(text, "q = {q}"),
-                        BandChange::Threshold(db) => writeln!(text, "threshold_db = {db}"),
-                    };
-                }
+        if let Some(buses) = &input.buses {
+            let names: Vec<String> = buses
+                .iter()
+                .map(|&bus| quoted(&spec.buses[bus].name))
+                .collect();
+            let _ = writeln!(text, "buses = [{}]", names.join(", "));
+        }
+        if let Some(on) = input.automix {
+            let _ = writeln!(text, "automix = {on}");
+        }
+        if !input.sends.is_empty() {
+            let _ = writeln!(text, "sends = [{}]", render_sends(spec, &input.sends));
+        }
+    }
+    for vca in &scene.vcas {
+        let name = quoted(&spec.vcas[vca.vca].name);
+        let _ = write!(text, "\n[[scene.vca]]\nvca = {name}\n");
+        render_changes(text, vca.gain_db, None, vca.muted);
+    }
+    for bus in &scene.buses {
+        let name = quoted(&spec.buses[bus.bus].name);
+        let _ = write!(text, "\n[[scene.bus]]\nbus = {name}\n");
+        render_changes(text, bus.gain_db, None, bus.muted);
+        if let Some(on) = bus.eq_on {
+            let _ = writeln!(text, "eq_on = {on}");
+        }
+        for settings in bus.eq.chunk_by(|a, b| a.0 == b.0) {
+            let _ = write!(text, "\n[[scene.bus.eq]]\nband = {}\n", settings[0].0 + 1);
+            for (_, setting) in settings {
+                let _ = match setting {
+                    BandChange::Kind(kind) => {
+                        writeln!(text, "kind = {}", quoted(kind.word()))
+                    }
+                    BandChange::Freq(hz) => writeln!(text, "freq_hz = {hz}"),
+                    BandChange::Gain(db) => writeln!(text, "gain_db = {db}"),
+                    BandChange::Q(q) => writeln!(text, "q = {q}"),
+                    BandChange::Threshold(db) => writeln!(text, "threshold_db = {db}"),
+                };
             }
         }
     }
-    text
 }
 
 /// The `[[input]]` table of `input`.
@@ -1184,6 +1255,9 @@ fn render_input(text: &mut String, spec: &RouteSpec, input: &InputSpec) {
         let _ = writeln!(text, "sends = [{}]", render_sends(spec, &input.sends));
     }
     render_strip(text, &input.strip);
+    if input.recall_safe {
+        let _ = writeln!(text, "recall_safe = true");
+    }
     if input.talkback {
         let _ = writeln!(text, "talkback = true");
     }
@@ -1435,6 +1509,7 @@ fn set_bus(table: &mut Table, bus: &BusSpec) {
     set_text(table, "label", bus.label.as_ref());
     set_number(table, "gain_db", bus.gain_db);
     set_switch(table, "mute", bus.muted);
+    set_switch(table, "recall_safe", bus.recall_safe);
     // On unless the file says otherwise.
     if table.get("eq_on").and_then(Item::as_bool).unwrap_or(true) != bus.eq_on {
         set(table, "eq_on", bus.eq_on.into());
@@ -1494,6 +1569,7 @@ fn set_vcas(file: &mut DocumentMut, spec: &RouteSpec) -> Option<()> {
     for (table, vca) in vcas.iter_mut().zip(&spec.vcas) {
         set_number(table, "gain_db", vca.gain_db);
         set_switch(table, "mute", vca.muted);
+        set_switch(table, "recall_safe", vca.recall_safe);
     }
     Some(())
 }
@@ -1569,6 +1645,7 @@ fn merged(existing: &str, spec: &RouteSpec) -> Option<String> {
         set_number(table, "gate", input.gate);
         set_number(table, "comp", input.comp);
         set_switch(table, "mute", input.muted);
+        set_switch(table, "recall_safe", input.recall_safe);
         set_switch(table, "automix", input.automix);
         set_number_from(table, "automix_weight_db", input.automix_weight_db, 0.0);
         set_sends(table, spec, &input.sends);
@@ -2297,6 +2374,7 @@ mod tests {
             spec.scenes,
             [
                 SceneSpec {
+                    vcas: Vec::new(),
                     name: "Abend".into(),
                     blend_ms: 500,
                     inputs: vec![SceneInput {
@@ -2319,6 +2397,7 @@ mod tests {
                     }],
                 },
                 SceneSpec {
+                    vcas: Vec::new(),
                     name: "Laut".into(),
                     blend_ms: 0,
                     inputs: Vec::new(),
@@ -2563,6 +2642,54 @@ mute = true
             )
             .replace("[\"B1\"]\nmute = true\n", "[\"B1\"]\nmute = false\n");
         assert_eq!(merged, wanted);
+    }
+
+    #[test]
+    fn recall_safe_is_read_rendered_and_merged() {
+        let mut spec = parse(VCAS).expect("valid");
+        assert!(!render(&spec).contains("recall_safe"));
+        spec.inputs[1].recall_safe = true;
+        spec.buses[0].recall_safe = true;
+        spec.vcas[1].recall_safe = true;
+        assert_eq!(parse(&render(&spec)).as_ref(), Ok(&spec));
+        let merged = merge(VCAS, &spec);
+        assert_eq!(parse(&merged).as_ref(), Ok(&spec));
+        assert_eq!(merged.matches("recall_safe = true").count(), 3);
+        assert!(merged.contains("# as on the record"), "{merged}");
+        // Switched off again it says so in place.
+        spec.inputs[1].recall_safe = false;
+        let merged = merge(&merged, &spec);
+        assert_eq!(parse(&merged).as_ref(), Ok(&spec));
+        assert_eq!(merged.matches("recall_safe = false").count(), 1);
+    }
+
+    #[test]
+    fn a_scene_names_vcas_and_refuses_what_does_not_fit() {
+        let with = |vca: &str| format!("{VCAS}\n[[scene]]\nname = \"s\"\n\n[[scene.vca]]\n{vca}\n");
+        let text = with("vca = \"rhythm section\"\ngain_db = -6\nmute = true # quiet");
+        let mut spec = parse(&text).expect("valid");
+        let wanted = SceneVca {
+            vca: 0,
+            gain_db: Some(-6.0),
+            muted: Some(true),
+        };
+        assert_eq!(spec.scenes[0].vcas, [wanted]);
+        assert_eq!(parse(&render(&spec)).as_ref(), Ok(&spec));
+        spec.vcas[0].gain_db = 1.0;
+        assert!(merge(&text, &spec).contains("mute = true # quiet"));
+        for (vca, part) in [
+            ("vca = \"Keys\"\ngain_db = 0", "VCAs: Rhythm section, Out"),
+            ("vca = \"Out\"", "changes nothing"),
+            ("vca = \"Out\"\ngain_db = 25", "scene \"s\", vca Out"),
+            ("vca = \"Out\"\nsafe = true", "unknown field"),
+            (
+                "vca = \"Out\"\nmute = true\n[[scene.vca]]\nvca = \"out\"\nmute = false",
+                "names vca Out twice",
+            ),
+        ] {
+            let why = error(&with(vca));
+            assert!(why.contains(part), "{why}");
+        }
     }
 
     #[test]

@@ -98,7 +98,7 @@ Der ganze Zustand als JSON. `503 not_ready`, bis der Besitzer der Route das erst
   ],
   "scenes": ["abend", "laut"],
   "vcas": [
-    { "name": "Band", "gain_db": -6.0, "muted": false, "inputs": [1, 2], "buses": ["B1"] }
+    { "name": "Band", "gain_db": -6.0, "muted": false, "recall_safe": false, "inputs": [1, 2], "buses": ["B1"] }
   ]
 }
 ```
@@ -132,6 +132,7 @@ Der ganze Zustand als JSON. `503 not_ready`, bis der Besitzer der Route das erst
 - `gate` und `comp` sind die Regler von Gate und Kompressor des Eingangs, 0 (aus) bis 10. Ein pult, das beides noch nicht
   kennt, lässt die Felder weg; sie lesen sich dann als 0.
 - `scenes` sind die Szenen des Profils in dessen Reihenfolge.
+- `recall_safe` an Eingang, Bus und VCA: Szenen lassen ihn aus. Fehlt das Feld (älteres pult), liest es sich als `false`.
 - `vcas` sind die VCA-Gruppen des Profils: `inputs` zählt ab 1 wie in den Adressen, `buses` nennt Namen. `gain_db` und
   `muted` eines Zugs bleiben seine eigenen; er spielt mit der Summe aus `gain_db` und dem seiner VCAs in dB. `muted_by`
   an jedem Eingang und Bus nennt die stummen VCAs, die ihn still machen: Er ist still, wenn `muted` wahr oder `muted_by`
@@ -173,6 +174,7 @@ Eine Operation als JSON-Objekt, `Content-Type: application/json`. Unbekannte Fel
 | `input/<n>/gain`, `bus/<name>/gain` | Zahl, -96 bis 24 dB; außerhalb wird abgelehnt, nicht begrenzt |
 | `vca/<name>/gain` | Zahl, -96 bis 24 dB, der Fader einer VCA-Gruppe; `<name>` in beliebiger Groß- und Kleinschreibung |
 | `vca/<name>/mute` | `true` oder `false`; der eigene Mute der Mitglieder bleibt, wie er ist |
+| `input/<n>/safe`, `bus/<name>/safe`, `vca/<name>/safe` | `true` oder `false`: recall-safe, Szenen lassen ihn aus |
 | `input/<n>/pan` | Zahl, -1 bis 1 |
 | `input/<n>/gate`, `input/<n>/comp` | Zahl, 0 (aus) bis 10; außerhalb wird abgelehnt |
 | `input/<n>/mute`, `input/<n>/solo`, `bus/<name>/mute`, `bus/<name>/eq`, `bus/<name>/limit` | `true` oder `false` |

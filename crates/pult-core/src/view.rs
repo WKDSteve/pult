@@ -115,6 +115,8 @@ pub struct InputView {
     pub gain_db: f32,
     /// Muted.
     pub muted: bool,
+    /// Recall safe: a scene leaves it alone.
+    pub recall_safe: bool,
     /// Soloed: while any input is soloed, only soloed inputs sound.
     pub solo: bool,
     /// -1 (left) to 1 (right).
@@ -267,6 +269,8 @@ pub struct BusView {
     pub gain_db: f32,
     /// Muted.
     pub muted: bool,
+    /// Recall safe: a scene leaves it alone.
+    pub recall_safe: bool,
     /// Whether its equalizer is switched on; off, the bands keep their settings.
     pub eq_on: bool,
     /// The bands of its equalizer.
@@ -670,6 +674,27 @@ pub enum Action {
         /// Milliseconds to get there; 0 is at once.
         ramp_ms: u32,
     },
+    /// Makes an input recall safe (a scene leaves it alone), or no longer.
+    InputSafe {
+        /// Input index.
+        input: usize,
+        /// Safe or not.
+        on: bool,
+    },
+    /// Makes a bus recall safe, or no longer.
+    BusSafe {
+        /// Bus index.
+        bus: usize,
+        /// Safe or not.
+        on: bool,
+    },
+    /// Makes a VCA recall safe, or no longer.
+    VcaSafe {
+        /// Its index in [`MixerView::vcas`].
+        vca: usize,
+        /// Safe or not.
+        on: bool,
+    },
     /// Mutes or unmutes a VCA; the mutes of its members stay as they are.
     VcaMute {
         /// Its index in [`MixerView::vcas`].
@@ -688,6 +713,8 @@ pub struct VcaView {
     pub gain_db: f32,
     /// Muted: its members are silent.
     pub muted: bool,
+    /// Recall safe: a scene leaves it alone.
+    pub recall_safe: bool,
     /// The inputs in it, by index.
     pub inputs: Vec<usize>,
     /// The buses in it, by index.
@@ -809,6 +836,7 @@ fn demo_input(
         sample_rate,
         gain_db,
         muted,
+        recall_safe: false,
         solo: false,
         pan: 0.0,
         gate: 0.0,
@@ -854,6 +882,7 @@ impl FakeDesk {
             sample_rate,
             gain_db: 0.0,
             muted: false,
+            recall_safe: false,
             eq_on: true,
             eq: Band::all_flat(),
             eq_now_db: [0.0; EQ_BANDS],
@@ -922,6 +951,7 @@ impl FakeDesk {
                     name: "Musik".to_owned(),
                     gain_db: 0.0,
                     muted: false,
+                    recall_safe: false,
                     inputs: vec![0, 2],
                     buses: Vec::new(),
                 }],
@@ -1023,7 +1053,46 @@ impl FakeDesk {
         }
     }
 
-    /// The fader or the mute of a VCA.
+    /// The demo's scenes; they leave alone what is recall safe.
+    fn set_scene(&mut self, name: &str) -> Result<Vec<String>, String> {
+        // The demo's scenes: one quieter with the microphone on, one with all up.
+        let (cable, microphone) = if name.eq_ignore_ascii_case("Abend") {
+            (-12.0, false)
+        } else if name.eq_ignore_ascii_case("Laut") {
+            (0.0, true)
+        } else {
+            return Err(format!("no scene \"{name}\"; scenes: Abend, Laut"));
+        };
+        if !self.view.inputs[0].recall_safe {
+            self.input_mut(0)?.gain_db = cable;
+        }
+        if !self.view.inputs[1].recall_safe {
+            self.input_mut(1)?.muted = microphone;
+        }
+        Ok(vec![format!("scene {name}")])
+    }
+
+    /// Recall safe of an input or a bus.
+    fn set_safe(&mut self, action: &Action) -> Result<Vec<String>, String> {
+        match *action {
+            Action::InputSafe { input, on } => {
+                self.input_mut(input)?.recall_safe = on;
+                Ok(vec![format!(
+                    "[{}] {}",
+                    input + 1,
+                    crate::vca::safe_words(on)
+                )])
+            }
+            Action::BusSafe { bus, on } => {
+                let bus = self.bus_mut(bus)?;
+                bus.recall_safe = on;
+                Ok(vec![format!("{} {}", bus.name, crate::vca::safe_words(on))])
+            }
+            _ => Err("not for recall safe".to_owned()),
+        }
+    }
+
+    /// The fader, the mute or the recall safe of a VCA.
     fn set_vca(&mut self, vca: usize, change: VcaChange) -> Result<Vec<String>, String> {
         let Some(vca) = self.view.vcas.get_mut(vca) else {
             return Err(format!("there is no VCA {}", vca + 1));
@@ -1031,6 +1100,7 @@ impl FakeDesk {
         match change {
             VcaChange::Gain(db, _) => vca.gain_db = check_gain(db)?,
             VcaChange::Mute(muted) => vca.muted = muted,
+            VcaChange::Safe(on) => vca.recall_safe = on,
         }
         Ok(vec![crate::vca::said(&vca.name, change)])
     }
@@ -1503,20 +1573,10 @@ impl Desk for FakeDesk {
             Action::SendPre { input, bus, pre } => self.set_send(input, bus, None, Some(pre)),
             Action::Route { input, bus, on } => self.set_route(input, bus, on),
             Action::VcaGain { vca, db, ramp_ms } => self.set_vca(vca, VcaChange::Gain(db, ramp_ms)),
+            Action::VcaSafe { vca, on } => self.set_vca(vca, VcaChange::Safe(on)),
+            Action::InputSafe { .. } | Action::BusSafe { .. } => self.set_safe(&action),
             Action::VcaMute { vca, muted } => self.set_vca(vca, VcaChange::Mute(muted)),
-            Action::Scene { name } => {
-                // The demo's scenes: one quieter with the microphone on, one with all up.
-                let (cable, microphone) = if name.eq_ignore_ascii_case("Abend") {
-                    (-12.0, false)
-                } else if name.eq_ignore_ascii_case("Laut") {
-                    (0.0, true)
-                } else {
-                    return Err(format!("no scene \"{name}\"; scenes: Abend, Laut"));
-                };
-                self.input_mut(0)?.gain_db = cable;
-                self.input_mut(1)?.muted = microphone;
-                Ok(vec![format!("scene {name}")])
-            }
+            Action::Scene { name } => self.set_scene(&name),
             Action::SaveProfile { path } => {
                 let path = path
                     .or_else(|| self.view.profile.clone())

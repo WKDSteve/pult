@@ -364,6 +364,8 @@ pub struct InputSpec {
     pub comp: f32,
     /// Starts muted.
     pub muted: bool,
+    /// Recall safe: a scene leaves it alone.
+    pub recall_safe: bool,
     /// In the automix group of the route: of the inputs that are, the ones spoken into are open
     /// and the sum stays as loud as one ([`pult_core::automix`]).
     pub automix: bool,
@@ -454,6 +456,7 @@ impl InputSpec {
             gate: 0.0,
             comp: 0.0,
             muted: false,
+            recall_safe: false,
             automix: false,
             automix_weight_db: 0.0,
             sends: Vec::new(),
@@ -488,6 +491,8 @@ pub struct BusSpec {
     pub gain_db: f32,
     /// Starts muted.
     pub muted: bool,
+    /// Recall safe: a scene leaves it alone.
+    pub recall_safe: bool,
     /// Whether its equalizer is switched on; off, the bands keep their settings.
     pub eq_on: bool,
     /// The bands of its equalizer.
@@ -524,6 +529,7 @@ impl BusSpec {
             label: None,
             gain_db: 0.0,
             muted: false,
+            recall_safe: false,
             eq_on: true,
             eq: Band::all_flat(),
             limit: LimitSettings::default(),
@@ -578,6 +584,17 @@ pub struct SceneBus {
     pub eq: Vec<(usize, BandChange)>,
 }
 
+/// What a scene changes of one VCA.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SceneVca {
+    /// Index into [`RouteSpec::vcas`].
+    pub vca: usize,
+    /// Its fader in dB.
+    pub gain_db: Option<f32>,
+    /// Muted.
+    pub muted: Option<bool>,
+}
+
 /// A named state of the mixer. It changes values only and opens no device, so it never
 /// interrupts the sound.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -590,6 +607,8 @@ pub struct SceneSpec {
     pub inputs: Vec<SceneInput>,
     /// What changes on the buses.
     pub buses: Vec<SceneBus>,
+    /// What changes on the VCAs.
+    pub vcas: Vec<SceneVca>,
 }
 
 /// A VCA group: a fader and a mute over its members, which keep their own ([`pult_core::vca`]).
@@ -605,6 +624,8 @@ pub struct VcaSpec {
     pub gain_db: f32,
     /// Muted: its members are silent.
     pub muted: bool,
+    /// Recall safe: a scene leaves it alone.
+    pub recall_safe: bool,
 }
 
 /// What to route: inputs, buses and which input feeds which bus.
@@ -664,6 +685,27 @@ impl RouteSpec {
             Target::Bus(index) => self.buses[index].muted,
         };
         own || !self.muted_by(target).is_empty()
+    }
+
+    /// Whether `scene` names only what this route has, with values in their ranges.
+    fn scene_fits(&self, scene: &SceneSpec) -> bool {
+        scene.inputs.iter().all(|change| {
+            change.input < self.inputs.len()
+                && change.buses.as_ref().is_none_or(|buses| {
+                    !buses.is_empty() && buses.iter().all(|&bus| bus < self.buses.len())
+                })
+                && [change.gate, change.comp]
+                    .into_iter()
+                    .flatten()
+                    .all(|amount| pult_core::view::check_amount("", amount).is_ok())
+        }) && scene
+            .buses
+            .iter()
+            .all(|change| change.bus < self.buses.len() && scene_bands_fit(&change.eq))
+            && scene.vcas.iter().all(|change| {
+                change.vca < self.vcas.len()
+                    && (change.gain_db).is_none_or(|db| profile::GAIN_DB.contains(&db))
+            })
     }
 
     /// Why the VCA at `index` does not fit this route, if it does not.
@@ -804,20 +846,7 @@ impl RouteSpec {
             }
         }
         for scene in &self.scenes {
-            let fits = scene.inputs.iter().all(|change| {
-                change.input < self.inputs.len()
-                    && change.buses.as_ref().is_none_or(|buses| {
-                        !buses.is_empty() && buses.iter().all(|&bus| bus < self.buses.len())
-                    })
-                    && [change.gate, change.comp]
-                        .into_iter()
-                        .flatten()
-                        .all(|amount| pult_core::view::check_amount("", amount).is_ok())
-            }) && scene
-                .buses
-                .iter()
-                .all(|change| change.bus < self.buses.len() && scene_bands_fit(&change.eq));
-            if !fits {
+            if !self.scene_fits(scene) {
                 return invalid(format!("scene \"{}\" does not fit the route", scene.name));
             }
         }
@@ -2261,6 +2290,7 @@ mod tests {
         let mut spec = route(vec![InputSpec::new("in", 0.0, vec![0])], 1);
         spec.validate().expect("no scenes");
         let scene = |inputs, buses| SceneSpec {
+            vcas: Vec::new(),
             name: "abend".into(),
             blend_ms: 0,
             inputs,
@@ -2319,6 +2349,7 @@ mod tests {
         let with_scene = |input: SceneInput, bus: SceneBus| {
             let mut spec = route(vec![InputSpec::new("a", 0.0, vec![0])], 1);
             spec.scenes = vec![SceneSpec {
+                vcas: Vec::new(),
                 name: "s".into(),
                 inputs: vec![input],
                 buses: vec![bus],

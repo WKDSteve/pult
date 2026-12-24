@@ -14,6 +14,8 @@ pub enum VcaChange {
     Gain(f32, u32),
     /// Muted or not.
     Mute(bool),
+    /// Whether a scene leaves it alone (recall safe).
+    Safe(bool),
 }
 
 /// The gain a member plays at, in dB: its own fader plus every VCA it is in.
@@ -51,6 +53,17 @@ pub fn said(name: &str, change: VcaChange) -> String {
         VcaChange::Gain(db, ms) => format!("vca {name}: gain {db:.1} dB over {ms} ms"),
         VcaChange::Mute(true) => format!("vca {name}: muted"),
         VcaChange::Mute(false) => format!("vca {name}: unmuted"),
+        VcaChange::Safe(on) => format!("vca {name}: {}", safe_words(on)),
+    }
+}
+
+/// What an answer says of a strip or a VCA made recall safe, or no longer.
+#[must_use]
+pub fn safe_words(on: bool) -> &'static str {
+    if on {
+        "recall safe, scenes leave it alone"
+    } else {
+        "no longer recall safe"
     }
 }
 

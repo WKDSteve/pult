@@ -69,6 +69,9 @@ pub struct VcaState {
     pub gain_db: f32,
     /// Muted: its members are silent.
     pub muted: bool,
+    /// Recall safe: a scene leaves it alone; false from a run older than this.
+    #[serde(default)]
+    pub recall_safe: bool,
     /// The numbers of the inputs in it, from 1.
     pub inputs: Vec<usize>,
     /// The names of the buses in it.
@@ -116,6 +119,9 @@ pub struct InputState {
     /// The muted VCAs that silence it, whatever `muted` says; none from a run older than VCAs.
     #[serde(default)]
     pub muted_by: Vec<String>,
+    /// Recall safe: a scene leaves it alone; false from a run older than this.
+    #[serde(default)]
+    pub recall_safe: bool,
     /// Soloed.
     pub solo: bool,
     /// -1 (left) to 1 (right).
@@ -258,6 +264,9 @@ pub struct BusState {
     /// The muted VCAs that silence it, whatever `muted` says; none from a run older than VCAs.
     #[serde(default)]
     pub muted_by: Vec<String>,
+    /// Recall safe: a scene leaves it alone; false from a run older than this.
+    #[serde(default)]
+    pub recall_safe: bool,
     /// Whether its equalizer is switched on; off from a run older than equalizers.
     #[serde(default)]
     pub eq_on: bool,
@@ -428,6 +437,7 @@ impl State {
                     name: vca.name.clone(),
                     gain_db: vca.gain_db,
                     muted: vca.muted,
+                    recall_safe: vca.recall_safe,
                     inputs: vca.inputs.iter().map(|input| input + 1).collect(),
                     buses: vca.buses.iter().filter_map(bus_name).collect(),
                 })
@@ -473,6 +483,7 @@ impl InputState {
             sample_rate: input.sample_rate,
             gain_db: input.gain_db,
             muted: input.muted,
+            recall_safe: input.recall_safe,
             muted_by: Vec::new(),
             solo: input.solo,
             pan: input.pan,
@@ -526,6 +537,7 @@ impl BusState {
             sample_rate: bus.sample_rate,
             gain_db: bus.gain_db,
             muted: bus.muted,
+            recall_safe: bus.recall_safe,
             muted_by: Vec::new(),
             eq_on: bus.eq_on,
             eq: bus.eq.to_vec(),
@@ -632,6 +644,7 @@ impl Op {
                 let (param, value, ramp_ms) = match *change {
                     VcaChange::Gain(db, ramp_ms) => ("gain", OpValue::Number(db), ramp_ms),
                     VcaChange::Mute(muted) => ("mute", OpValue::Switch(muted), 0),
+                    VcaChange::Safe(on) => ("safe", OpValue::Switch(on), 0),
                 };
                 return Some(Self::Set {
                     address: format!("vca/{name}/{param}"),
@@ -744,6 +757,7 @@ fn set_of(command: &Command) -> Option<(Place, String, OpValue, u32)> {
     Some(match *command {
         Command::Gain(to, db, ramp_ms) => (to.into(), "gain".to_owned(), Number(db), ramp_ms),
         Command::Mute(to, muted) => at(to.into(), "mute", Switch(muted)),
+        Command::Safe(to, on) => at(to.into(), "safe", Switch(on)),
         Command::Solo(input, solo) => at(Input(input), "solo", Switch(solo)),
         Command::Pan(input, pan, ramp_ms) => (Input(input), "pan".to_owned(), Number(pan), ramp_ms),
         Command::Gate(input, amount) => at(Input(input), "gate", Number(amount)),
@@ -865,10 +879,13 @@ fn is_switch(binding: Binding) -> bool {
                 | I::Eq
                 | I::EqPre
                 | I::Limit
-        ) | Binding::Bus(_, B::Mute | B::Eq | B::Limit | B::Monitor | B::Dim)
-            | Binding::Route { .. }
+                | I::Safe
+        ) | Binding::Bus(
+            _,
+            B::Safe | B::Mute | B::Eq | B::Limit | B::Monitor | B::Dim
+        ) | Binding::Route { .. }
             | Binding::SendPre { .. }
-            | Binding::Vca(_, VcaParam::Mute)
+            | Binding::Vca(_, VcaParam::Mute | VcaParam::Safe)
             | Binding::Talk
             | Binding::Pfl
     )
@@ -1823,11 +1840,36 @@ mod tests {
         json.as_object_mut().expect("an object").remove("vcas");
         for strips in ["inputs", "buses"] {
             for strip in json[strips].as_array_mut().expect("a list") {
-                strip.as_object_mut().expect("an object").remove("muted_by");
+                let strip = strip.as_object_mut().expect("an object");
+                strip.remove("muted_by");
+                strip.remove("recall_safe");
             }
         }
         let old: State = serde_json::from_value(json).expect("it reads");
         assert!(old.vcas.is_empty() && old.inputs[0].muted_by.is_empty());
+    }
+
+    #[test]
+    fn recall_safe_is_set_by_address_and_a_scene_heeds_it() {
+        let mut desk = FakeDesk::new();
+        for address in ["input/1/safe", "bus/A2/safe", "vca/Musik/safe"] {
+            let json = format!(r#"{{"op":"set","address":"{address}","value":true}}"#);
+            let op: Op = serde_json::from_str(&json).expect("an op");
+            let action = op.action(&desk.view()).expect("an action");
+            desk.act(action).expect("done");
+        }
+        let scene = Action::Scene {
+            name: "Abend".to_owned(),
+        };
+        desk.act(scene).expect("a scene there is");
+        let state = State::new(&desk.view(), Vec::new());
+        assert!(state.inputs[0].recall_safe && !state.inputs[1].recall_safe);
+        assert!(state.buses[1].recall_safe && state.vcas[0].recall_safe);
+        assert!(
+            state.inputs[0].gain_db.abs() < 1e-6,
+            "the scene left it alone"
+        );
+        assert!(!state.inputs[1].muted, "the scene opened this one");
     }
 
     #[test]

@@ -67,6 +67,8 @@ pub enum InputParam {
     Limit,
     /// The ceiling of its limiter.
     LimitCeiling,
+    /// Whether scenes leave it alone (recall safe).
+    Safe,
     /// Its peak, read only.
     Meter,
 }
@@ -104,6 +106,8 @@ pub enum BusParam {
     Multiband(MultibandParam),
     /// Its delay, in milliseconds.
     Delay,
+    /// Whether scenes leave it alone (recall safe).
+    Safe,
     /// Its peak, read only.
     Meter,
 }
@@ -176,6 +180,8 @@ pub enum VcaParam {
     Gain,
     /// Its mute.
     Mute,
+    /// Whether scenes leave it alone (recall safe).
+    Safe,
 }
 
 /// One parameter of the mixer, by index into the view's inputs and buses.
@@ -365,6 +371,7 @@ impl Binding {
                     "limit" => BusParam::Limit,
                     "monitor" => BusParam::Monitor,
                     "dim" => BusParam::Dim,
+                    "safe" => BusParam::Safe,
                     "comp" => BusParam::Comp,
                     "delay" => BusParam::Delay,
                     "meter" => BusParam::Meter,
@@ -394,6 +401,7 @@ impl Binding {
         let param = match param {
             "gain" => VcaParam::Gain,
             "mute" => VcaParam::Mute,
+            "safe" => VcaParam::Safe,
             other => return Err(AddressError::NoParam(other.to_owned())),
         };
         crate::vca::find(name, view.vcas.iter().map(|vca| &vca.name))
@@ -433,6 +441,7 @@ impl Binding {
                     InputParam::EqPre => "eq/pre",
                     InputParam::Limit => "limit",
                     InputParam::LimitCeiling => "limit/ceiling",
+                    InputParam::Safe => "safe",
                     InputParam::Meter => "meter",
                 };
                 format!("input/{}/{param}", input(index)?)
@@ -458,6 +467,7 @@ impl Binding {
                     BusParam::CompMix => "comp/mix",
                     BusParam::CompHpf => "comp/hpf",
                     BusParam::Delay => "delay",
+                    BusParam::Safe => "safe",
                     BusParam::Meter => "meter",
                 };
                 format!("bus/{}/{param}", bus(index)?)
@@ -471,6 +481,7 @@ impl Binding {
                 let param = match param {
                     VcaParam::Gain => "gain",
                     VcaParam::Mute => "mute",
+                    VcaParam::Safe => "safe",
                 };
                 format!("vca/{}/{param}", view.vcas.get(index)?.name)
             }
@@ -506,6 +517,7 @@ impl Binding {
                     InputParam::EqPre => Value::Switch(input.eq_pre),
                     InputParam::Limit => Value::Switch(input.limit_on),
                     InputParam::LimitCeiling => Value::Ceiling(input.limit_db),
+                    InputParam::Safe => Value::Switch(input.recall_safe),
                     InputParam::Meter => Value::Peak(input.peak_db),
                 }
             }
@@ -539,6 +551,7 @@ impl Binding {
                     }
                     BusParam::Multiband(param) => Value::Freq(param.read(&bus.multiband)),
                     BusParam::Delay => Value::Delay(bus.delay_ms),
+                    BusParam::Safe => Value::Switch(bus.recall_safe),
                     BusParam::Meter => Value::Peak(bus.peak_db),
                 }
             }
@@ -561,6 +574,7 @@ impl Binding {
                 match param {
                     VcaParam::Gain => Value::Gain(vca.gain_db),
                     VcaParam::Mute => Value::Switch(vca.muted),
+                    VcaParam::Safe => Value::Switch(vca.recall_safe),
                 }
             }
         })
@@ -693,6 +707,11 @@ impl Binding {
             (Self::Bus(bus, BusParam::DimLevel), Value::Gain(db)) => {
                 Action::BusDimLevel { bus, db }
             }
+            (Self::Input(input, InputParam::Safe), Value::Switch(on)) => {
+                Action::InputSafe { input, on }
+            }
+            (Self::Bus(bus, BusParam::Safe), Value::Switch(on)) => Action::BusSafe { bus, on },
+            (Self::Vca(vca, VcaParam::Safe), Value::Switch(on)) => Action::VcaSafe { vca, on },
             (Self::Talk, Value::Switch(on)) => Action::Talk { on },
             (Self::Vca(vca, VcaParam::Gain), Value::Gain(db)) => Action::VcaGain {
                 vca,
@@ -739,6 +758,9 @@ impl Binding {
         match self {
             Self::Vca(index, VcaParam::Gain) => vca(index).to_owned(),
             Self::Vca(index, VcaParam::Mute) => format!("{} mute", vca(index)),
+            Self::Vca(index, VcaParam::Safe) => format!("{} recall safe", vca(index)),
+            Self::Input(index, InputParam::Safe) => format!("{} recall safe", input(index)),
+            Self::Bus(index, BusParam::Safe) => format!("{} recall safe", bus(index)),
             Self::Input(index, InputParam::Mute) => format!("{} mute", input(index)),
             Self::Input(index, InputParam::Solo) => format!("{} solo", input(index)),
             Self::Input(index, InputParam::Gate) => format!("{} gate", input(index)),
@@ -861,6 +883,7 @@ fn input_param(word: &str) -> Option<InputParam> {
         "width" => InputParam::Width,
         "meter" => InputParam::Meter,
         "talkback" => InputParam::Talkback,
+        "safe" => InputParam::Safe,
         "eq" => InputParam::Eq,
         "eq/pre" => InputParam::EqPre,
         "limit" => InputParam::Limit,
@@ -955,6 +978,9 @@ mod tests {
         vec![
             ("vca/Musik/gain", Binding::Vca(0, VcaParam::Gain)),
             ("vca/Musik/mute", Binding::Vca(0, VcaParam::Mute)),
+            ("vca/Musik/safe", Binding::Vca(0, VcaParam::Safe)),
+            ("input/2/safe", Binding::Input(1, InputParam::Safe)),
+            ("bus/A1/safe", Binding::Bus(0, BusParam::Safe)),
             ("input/2/gain", Binding::Input(1, InputParam::Gain)),
             ("input/2/mute", Binding::Input(1, InputParam::Mute)),
             ("input/2/solo", Binding::Input(1, InputParam::Solo)),

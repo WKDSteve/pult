@@ -80,6 +80,16 @@ impl EngineDesk {
         }
     }
 
+    /// Makes an input or a bus recall safe, or no longer.
+    fn safe(&mut self, action: &Action) -> Reply {
+        let (target, on) = match *action {
+            Action::InputSafe { input, on } => (Target::Input(self.input_index(input)?), on),
+            Action::BusSafe { bus, on } => (Target::Bus(self.bus_index(bus)?), on),
+            _ => return Err("not for recall safe".to_owned()),
+        };
+        self.running.apply(&Command::Safe(target, on))
+    }
+
     /// The change of the VCA at `index`; a command names it.
     fn vca(&mut self, index: usize, change: VcaChange) -> Reply {
         let Some(vca) = self.running.spec.vcas.get(index) else {
@@ -180,6 +190,8 @@ impl EngineDesk {
             Action::SendPre { input, bus, pre } => self.running.send_pre(input, bus, pre),
             Action::Scene { name } => self.running.scene(&name),
             Action::VcaGain { vca, db, ramp_ms } => self.vca(vca, VcaChange::Gain(db, ramp_ms)),
+            Action::VcaSafe { vca, on } => self.vca(vca, VcaChange::Safe(on)),
+            Action::InputSafe { .. } | Action::BusSafe { .. } => self.safe(&action),
             Action::VcaMute { vca, muted } => self.vca(vca, VcaChange::Mute(muted)),
             Action::InputSolo { .. } | Action::SetMeterPoint(_) | Action::SaveProfile { .. } => {
                 Err("that is for the desk, not for the route".to_owned())
@@ -249,6 +261,7 @@ fn input_view(input: &crate::RunningInput, spec: &crate::InputSpec, solo: bool) 
         sample_rate: input.sample_rate,
         gain_db: spec.gain_db,
         muted: spec.muted,
+        recall_safe: spec.recall_safe,
         solo,
         pan: spec.pan,
         gate: spec.gate,
@@ -292,6 +305,7 @@ fn vca_view(spec: &crate::VcaSpec) -> VcaView {
         name: spec.name.clone(),
         gain_db: spec.gain_db,
         muted: spec.muted,
+        recall_safe: spec.recall_safe,
         inputs: spec.inputs.clone(),
         buses: spec.buses.clone(),
     }
@@ -390,6 +404,7 @@ impl Desk for EngineDesk {
                 sample_rate: bus.sample_rate,
                 gain_db: spec.gain_db,
                 muted: spec.muted,
+                recall_safe: spec.recall_safe,
                 eq_on: spec.eq_on,
                 eq: spec.eq,
                 eq_now_db: bus.handle.controls.eq.gains_now(),

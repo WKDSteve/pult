@@ -250,6 +250,17 @@ fn band_span(param: BandParam) -> Option<Span> {
     }
 }
 
+/// The way of a knob over a setting of a multiband compressor.
+fn multiband_span(param: crate::multiband::MultibandParam) -> Span {
+    match param {
+        crate::multiband::MultibandParam::Band(_) => Span::even(AMOUNT_RANGE),
+        crate::multiband::MultibandParam::LowSplit => Span::octaves(crate::multiband::LOW_SPLIT_HZ),
+        crate::multiband::MultibandParam::HighSplit => {
+            Span::octaves(crate::multiband::HIGH_SPLIT_HZ)
+        }
+    }
+}
+
 /// The kinds of thing a target can be.
 #[derive(Debug, Clone, PartialEq)]
 enum Param {
@@ -290,18 +301,9 @@ impl Param {
                 Self::Knob(binding, band_span(band).ok_or_else(no_knob)?)
             }
             Binding::Bus(_, BusParam::CompMix) => Self::Knob(binding, Span::even((0.0, 100.0))),
-            Binding::Bus(_, BusParam::Multiband(param)) => Self::Knob(
-                binding,
-                match param {
-                    crate::multiband::MultibandParam::Band(_) => Span::even(AMOUNT_RANGE),
-                    crate::multiband::MultibandParam::LowSplit => {
-                        Span::octaves(crate::multiband::LOW_SPLIT_HZ)
-                    }
-                    crate::multiband::MultibandParam::HighSplit => {
-                        Span::octaves(crate::multiband::HIGH_SPLIT_HZ)
-                    }
-                },
-            ),
+            Binding::Bus(_, BusParam::Multiband(param)) => {
+                Self::Knob(binding, multiband_span(param))
+            }
             Binding::Bus(_, BusParam::CompHpf) => {
                 Self::Knob(binding, Span::octaves(crate::buscomp::HPF_HZ))
             }
@@ -344,6 +346,7 @@ impl Param {
             Binding::Input(
                 _,
                 InputParam::Mute
+                | InputParam::Safe
                 | InputParam::Solo
                 | InputParam::Automix
                 | InputParam::Polarity
@@ -354,13 +357,18 @@ impl Param {
             )
             | Binding::Bus(
                 _,
-                BusParam::Mute | BusParam::Eq | BusParam::Limit | BusParam::Monitor | BusParam::Dim,
+                BusParam::Mute
+                | BusParam::Safe
+                | BusParam::Eq
+                | BusParam::Limit
+                | BusParam::Monitor
+                | BusParam::Dim,
             )
             | Binding::Route { .. }
             | Binding::SendPre { .. }
             | Binding::Talk
             | Binding::Pfl
-            | Binding::Vca(_, VcaParam::Mute) => Self::Switch(binding),
+            | Binding::Vca(_, VcaParam::Mute | VcaParam::Safe) => Self::Switch(binding),
             Binding::Input(_, InputParam::Meter) | Binding::Bus(_, BusParam::Meter) => {
                 return Err(format!("{target} can only be read"));
             }

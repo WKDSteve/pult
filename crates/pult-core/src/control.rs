@@ -48,6 +48,7 @@
 //! route <input> <bus>    send an input to a bus too; unroute <input> <bus> takes it off
 //! vca <name> <dB>        the fader of a VCA group: its members play that much louder or quieter
 //! vca <name> mute|unmute silences the members of a VCA group, or lets them back
+//! safe <target> on|off   recall safe: scenes leave the input or bus alone; vca <name> safe on|off
 //! scene <name>           change to a scene of the profile; scenes lists them
 //! learn <target>         the next movement on the MIDI controller binds it; unlearn takes it off
 //! show                   current gains, mutes and pans
@@ -153,7 +154,9 @@ pub enum Command {
     Send(usize, usize, f32, u32),
     /// Takes the send of a crossing (input, bus) before the input's fader (true) or after it.
     SendPre(usize, usize, bool),
-    /// Changes the fader or the mute of the VCA of this name.
+    /// Makes an input or a bus recall safe (a scene leaves it alone), or no longer.
+    Safe(Target, bool),
+    /// Changes the fader, the mute or the recall safe of the VCA of this name.
     Vca(String, VcaChange),
     /// Changes to the scene of this name.
     Scene(String),
@@ -239,6 +242,8 @@ send <input> <bus> <dB>
 vca <name> <dB>      the fader of a VCA group of the profile (vca drums -6): its members play that
                      much louder or quieter, their own faders stay; vca <name> mute|unmute
                      silences them all, a member that is muted itself stays so
+safe <target> on|off recall safe: a scene leaves this input or bus alone; safe also works on a
+                     VCA: vca <name> safe on|off
 scene <name>         change to a scene of the profile; scenes lists them
 learn <address>      the next movement on the MIDI controller binds it (learn input/1/gain,
                      learn scene/abend); unlearn <address> takes it off
@@ -362,6 +367,7 @@ pub fn parse<S: AsRef<str>>(
         }
         "send" => send(rest, names),
         "vca" => vca(rest),
+        "safe" => safe(rest, names),
         "monitor" => monitor(rest, names),
         "dim" | "talkback" | "talk" | "pfl" => monitoring(&keyword.to_lowercase(), rest, names),
         "automix" => automix(rest, names),
@@ -727,10 +733,37 @@ fn monitor<S: AsRef<str>>(rest: &[&str], names: Names<'_, S>) -> Result<Command,
     }
 }
 
-/// `vca <name> <dB> [over <ms>]` or `vca <name> mute|unmute`; the name may have several words.
+/// `safe <target> on|off`; the target may have several words.
+fn safe<S: AsRef<str>>(rest: &[&str], names: Names<'_, S>) -> Result<Command, ParseError> {
+    let usage = "usage: safe <target> on|off";
+    let Some((switch, name)) = rest.split_last() else {
+        return error(usage);
+    };
+    match on_off(switch) {
+        Some(on) if !name.is_empty() => Ok(Command::Safe(target(&name.join(" "), names)?, on)),
+        _ => error(usage),
+    }
+}
+
+fn on_off(word: &str) -> Option<bool> {
+    match word.to_ascii_lowercase().as_str() {
+        "on" => Some(true),
+        "off" => Some(false),
+        _ => None,
+    }
+}
+
+/// `vca <name> <dB> [over <ms>]`, `vca <name> mute|unmute` or `vca <name> safe on|off`; the name may have several words.
 /// The mixer resolves it, as it does the name of a scene.
 fn vca(rest: &[&str]) -> Result<Command, ParseError> {
-    let usage = "vca <name> <dB> [over <ms>], or vca <name> mute|unmute";
+    let usage = "vca <name> <dB> [over <ms>], vca <name> mute|unmute, or vca <name> safe on|off";
+    if let [name @ .., word, switch] = rest
+        && !name.is_empty()
+        && word.eq_ignore_ascii_case("safe")
+        && let Some(on) = on_off(switch)
+    {
+        return Ok(Command::Vca(name.join(" "), VcaChange::Safe(on)));
+    }
     if let [name @ .., word] = rest
         && !name.is_empty()
         && (word.eq_ignore_ascii_case("mute") || word.eq_ignore_ascii_case("unmute"))
@@ -1052,6 +1085,23 @@ mod tests {
     }
 
     #[test]
+    fn safe_takes_an_input_or_a_bus_and_a_switch() {
+        let parse = |line: &str| parse(line, &["CABLE Output", "Mic"], &["A1"], &[""]);
+        assert_eq!(
+            parse("safe 2 on"),
+            Ok(Command::Safe(Target::Input(1), true))
+        );
+        assert_eq!(
+            parse("safe cable output OFF"),
+            Ok(Command::Safe(Target::Input(0), false))
+        );
+        assert_eq!(parse("safe A1 on"), Ok(Command::Safe(Target::Bus(0), true)));
+        for bad in ["safe", "safe on", "safe 2", "safe 2 maybe", "safe 9 on"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn a_vca_takes_a_name_of_several_words_and_a_gain_or_a_mute() {
         let parse = |line: &str| parse::<&str>(line, &[], &[], &[]);
         let vca = |name: &str, change| Ok(Command::Vca(name.to_owned(), change));
@@ -1062,6 +1112,14 @@ mod tests {
         assert_eq!(
             parse("VCA all voices -6 over 500"),
             vca("all voices", VcaChange::Gain(-6.0, 500))
+        );
+        assert_eq!(
+            parse("vca all voices safe on"),
+            vca("all voices", VcaChange::Safe(true))
+        );
+        assert_eq!(
+            parse("vca safe safe off"),
+            vca("safe", VcaChange::Safe(false))
         );
         // A number may end a name: the last word is the value.
         assert_eq!(
@@ -1074,6 +1132,8 @@ mod tests {
             vca("mute", VcaChange::Mute(false))
         );
         for bad in [
+            "vca safe on",
+            "vca Drums safe",
             "vca",
             "vca Drums",
             "vca -6",

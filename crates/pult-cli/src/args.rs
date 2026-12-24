@@ -70,6 +70,7 @@ USAGE:
     pult limit <BUS> on|off    pult limit <BUS> <DB>    pult limit <BUS> look <MS>
     pult route <INPUT> <BUS>      pult unroute <INPUT> <BUS>
     pult scene <NAME>       pult scenes
+    pult safe <TARGET> on|off
     pult vca <NAME> <DB> [over <MS>]    pult vca <NAME> mute|unmute
     pult show [--json]
     pult save
@@ -345,7 +346,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, UsageEr
             Some(other) => Err(usage(format!("unexpected argument \"{other}\""))),
         },
         "gain" | "mute" | "unmute" | "solo" | "unsolo" | "pan" | "gate" | "comp" | "compressor"
-        | "eq" | "limit" | "route" | "unroute" | "send" | "scene" | "vca" => {
+        | "eq" | "limit" | "route" | "unroute" | "send" | "scene" | "vca" | "safe" => {
             // Quoted or not: the input line reads a name of several words either way.
             let rest: Vec<String> = args.collect();
             Ok(Command::Remote(Remote::Line(format!(

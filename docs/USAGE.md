@@ -459,6 +459,10 @@ blend_ms = 500               # optional, wie lange der Wechsel dauert, höchsten
 input = 2                    # der zweite [[input]], wie in input/2/gain
 gain_db = -12                # außerdem pan, mute, gate, comp und buses = ["A1", "A2"]
 
+[[scene.vca]]
+vca = "Band"
+gain_db = -6                 # außerdem mute
+
 [[scene.bus]]
 bus = "A1"
 mute = false                 # außerdem gain_db und eq_on
@@ -475,6 +479,21 @@ TOML schon zum Band.
 Gewechselt wird mit `scene abend` (Groß- und Kleinschreibung zählen nicht), im Fenster über das Menü **Scene** oder von
 außen ([`CONTROL.md`](CONTROL.md)). Wer danach speichert, speichert die Werte der Szene als Stand des Profils; die Szenen
 selbst und ihre Kommentare bleiben unberührt. Solo gehört nicht dazu.
+
+**Recall-Safe:** `recall_safe = true` an einem Eingang, einem Bus oder einer VCA nimmt ihn von allen Szenen aus, etwa das
+Mikrofon, das im Lauf von Hand geführt wird. Umschalten im Lauf geht mit `safe mikro on` und `safe mikro off`, bei einer VCA
+mit `vca band safe on`. Von Hand bleibt der Zug bedienbar. Die Szene sagt in ihrer Antwort, wen sie ausgelassen hat:
+
+```
+> scene abend
+  scene abend over 500 ms
+  left alone, recall safe: [2] Mikrofon
+  recall safe, but still following vca Band: [2] Mikrofon
+```
+
+Die letzte Zeile ist wichtig: Geschützt sind die eigenen Einstellungen eines Zugs. Bewegt die Szene eine VCA, in der er
+Mitglied ist, wird er trotzdem mit ihr lauter, leiser oder stumm. Soll auch das nicht sein, mach die VCA selbst
+recall-safe.
 
 ## 6. Ton einzelner Programme
 
@@ -541,6 +560,7 @@ Unter der Statuszeile steht eine Eingabezeile (`> `). Dort nimmt pult Befehle an
 | `eq <Bus> <Band> gain <dB>`, `… freq <Hz>`, `… q <Breite>`, `… kind low\|bell\|high` | eine Einstellung eines der vier Bänder (siehe 5.), zum Beispiel `eq A1 2 gain 6` |
 | `route <Eingang> <Bus>`, `unroute <Eingang> <Bus>` | einen Eingang zusätzlich auf einen Bus legen, von ihm nehmen; der letzte Bus eines Eingangs bleibt (dafür `mute`) |
 | `vca <Name> <dB> [over <ms>]`, `vca <Name> mute`, `vca <Name> unmute` | Fader bzw. Mute einer VCA-Gruppe des Profils (siehe 5.) |
+| `safe <Ziel> on`, `safe <Ziel> off`, `vca <Name> safe on` | recall-safe: Szenen lassen den Zug bzw. die VCA aus (siehe 5.) |
 | `scene <Name>`, `scenes` | zu einer Szene des Profils wechseln (siehe 5.), die Szenen auflisten |
 | `limit <Bus> on`, `limit <Bus> off` | den Limiter eines Busses ein- oder ausschalten |
 | `limit <Bus> <dB>`, `limit <Bus> look <ms>` | seine Decke (`limit A1 -3`) und seine Vorschau (`limit A1 look 2`, siehe 5.) |
@@ -580,7 +600,7 @@ pult show
 
 | Befehl | Wirkung |
 |---|---|
-| `pult gain`, `mute`, `unmute`, `solo`, `unsolo`, `pan`, `gate`, `comp`, `eq`, `limit`, `route`, `unroute`, `vca`, `scene` | wie in der Eingabezeile (siehe 7.) |
+| `pult gain`, `mute`, `unmute`, `solo`, `unsolo`, `pan`, `gate`, `comp`, `eq`, `limit`, `route`, `unroute`, `vca`, `safe`, `scene` | wie in der Eingabezeile (siehe 7.) |
 | `pult scenes` | die Szenen, je eine Zeile |
 | `pult show` | Eingänge, Busse, VCAs und Szenen; `pult show --json` den ganzen Zustand für Programme |
 | `pult save` | in das Profil speichern, aus dem die Route kam; eine andere Datei geht von außen nicht |

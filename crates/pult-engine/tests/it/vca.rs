@@ -250,3 +250,127 @@ fn a_vca_takes_its_time_and_refuses_what_does_not_fit() {
     // What was refused changed nothing.
     assert!((o.running().current().vcas[0].gain_db + 20.0).abs() < 1e-6);
 }
+
+/// [`PROFILE`] with a scene that names both inputs, bus A and two VCAs.
+fn with_scene(blend: &str) -> String {
+    format!(
+        r#"{PROFILE}
+[[scene]]
+name = "Quiet"
+{blend}
+
+[[scene.vca]]
+vca = "both"
+gain_db = -10
+
+[[scene.vca]]
+vca = "Out"
+mute = true
+
+[[scene.input]]
+input = 1
+gain_db = -3
+pan = 0.5
+gate = 2
+buses = ["A", "B"]
+
+[[scene.input]]
+input = 2
+gain_db = -4
+
+[[scene.bus]]
+bus = "B"
+gain_db = -1
+eq_on = false
+"#
+    )
+}
+
+fn scene(o: &mut Offline) -> Vec<String> {
+    o.running()
+        .apply(&Command::Scene("quiet".to_owned()))
+        .expect("a scene there is")
+}
+
+fn safe(o: &mut Offline, target: Target) {
+    let said = o.running().apply(&Command::Safe(target, true));
+    assert!(said.expect("safe")[0].contains("recall safe, scenes leave it alone"));
+}
+
+#[test]
+fn a_scene_sets_a_vca_and_its_members_follow() {
+    let mut o = offline(&with_scene(""));
+    assert_eq!(scene(&mut o), ["scene Quiet"]);
+    let now = o.running().current();
+    assert!((now.vcas[0].gain_db + 10.0).abs() < 1e-6 && !now.vcas[0].muted);
+    assert!(now.vcas[2].muted && now.vcas[2].gain_db.abs() < 1e-6);
+    vca(&mut o, "Out", VcaChange::Mute(false));
+    // Input 1 now feeds both buses; muted, only input 2 is left on B: -4 -10 -1.
+    let command = Command::Mute(Target::Input(0), true);
+    o.running().apply(&command).expect("mute");
+    let (_, b) = last(&mut o, 60);
+    assert!(plays_at(b, -15.0), "{b}");
+}
+
+#[test]
+fn a_scene_takes_a_vca_along_in_its_own_time() {
+    let mut o = offline(&with_scene("blend_ms = 400"));
+    safe(&mut o, Target::Input(0));
+    safe(&mut o, Target::Input(1));
+    safe(&mut o, Target::Bus(1));
+    last(&mut o, 60);
+    scene(&mut o);
+    let (a, b) = last(&mut o, 20);
+    // Half way in both the fader and the mute.
+    assert!(b < 0.095 && b > 0.035, "{b}");
+    assert!(a < 0.095 && a > 0.005, "{a}");
+    let (a, b) = last(&mut o, 60);
+    assert!(a.abs() < 1e-6 && plays_at(b, -10.0), "{a} {b}");
+}
+
+#[test]
+fn a_scene_leaves_alone_what_is_recall_safe_and_says_so() {
+    let mut o = offline(&with_scene(""));
+    let before = o.running().current();
+    safe(&mut o, Target::Input(1));
+    safe(&mut o, Target::Bus(1));
+    let said = vca(&mut o, "Out", VcaChange::Safe(true));
+    assert_eq!(said, ["vca Out: recall safe, scenes leave it alone"]);
+    let said = scene(&mut o);
+    assert_eq!(
+        said,
+        [
+            "scene Quiet",
+            "left alone, recall safe: [2] two, B, vca Out",
+            "recall safe, but still following vca Both: [2] two",
+        ]
+    );
+    let now = o.running().current();
+    assert!((now.inputs[1].gain_db - before.inputs[1].gain_db).abs() < 1e-6);
+    assert!(now.buses[1].gain_db.abs() < 1e-6 && now.buses[1].eq_on);
+    assert!(!now.vcas[2].muted);
+    // Who is not safe follows the scene.
+    assert!((now.inputs[0].gain_db + 3.0).abs() < 1e-6);
+    // And the safe input is heard with the VCA the scene moved.
+    let command = Command::Mute(Target::Input(0), true);
+    o.running().apply(&command).expect("mute");
+    let (_, b) = last(&mut o, 60);
+    assert!(plays_at(b, -10.0), "{b}");
+
+    // No longer safe, the next recall takes it along; by hand it moved all the time.
+    let command = Command::Safe(Target::Input(1), false);
+    let said = o.running().apply(&command).expect("no longer safe");
+    assert!(said[0].ends_with("no longer recall safe"), "{said:?}");
+    gain(&mut o, Target::Input(1), 5.0);
+    scene(&mut o);
+    assert!((o.running().current().inputs[1].gain_db + 4.0).abs() < 1e-6);
+}
+
+#[test]
+fn an_input_that_is_safe_keeps_everything_a_scene_names() {
+    let mut o = offline(&with_scene(""));
+    safe(&mut o, Target::Input(0));
+    let before = o.running().current().inputs[0].clone();
+    scene(&mut o);
+    assert_eq!(o.running().current().inputs[0], before);
+}

@@ -107,6 +107,7 @@ fn showcase_inputs(t: f64) -> Vec<InputView> {
                 sample_rate,
                 gain_db,
                 muted: i == 3,
+                recall_safe: false,
                 solo: i == 1,
                 pan: [0.0, -0.35, 0.25, 0.0, 0.0, 0.0, 0.0][i],
                 gate: [3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0][i],
@@ -166,6 +167,7 @@ fn showcase_buses(t: f64) -> Vec<BusView> {
             sample_rate: 48_000,
             gain_db,
             muted: false,
+            recall_safe: false,
             eq_on: j != 1,
             eq: if j == 0 {
                 let mut bands = pult_core::Band::all_flat();
