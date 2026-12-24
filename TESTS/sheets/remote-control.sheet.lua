@@ -34,6 +34,13 @@ return {
       wait = "document.getElementById('notice').textContent.includes('scene Abend')",
       note = "the scene is confirmed",
     },
+    {
+      control = "/api/pult/state",
+      at = "inputs.1.gain_db",
+      min = -12.1,
+      max = -11.9,
+      note = "the mixer holds the gain of the scene, not only the page",
+    },
     { shot = "scene" },
   },
 }

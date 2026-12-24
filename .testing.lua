@@ -88,6 +88,8 @@ return {
         run = { target .. "/debug/examples/demo-hub" .. exe },
         env = { PULT_PORT = "0", PULT_CONFIG_DIR = "${temp}" },
         ready = { stdout = "^http", as = "link" },
+        -- its hub.json and control.secret: a `control` step reads what the hub holds, past the page
+        control = "${temp}",
       },
       -- The window with the demo desk: no audio device, its settings in a folder of the run. One instance per session,
       -- so with a pult already running this start hands over and ends.
