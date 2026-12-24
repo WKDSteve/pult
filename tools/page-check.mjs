@@ -568,6 +568,44 @@ try {
     `${sent.at(-1)?.value} / ${inHand}`);
   check("words at the edge move no fader", (await place()).y === at.y);
 
+  // Two fingers on two faders for 15 s: the hub refuses none of it, and both end where they were let go.
+  sent.length = 0;
+  const refusals = [];
+  const watch = (response) => {
+    if (response.url().endsWith("/api/pult/ops") && response.status() !== 200) {
+      refusals.push(response.status());
+    }
+  };
+  deck.on("response", watch);
+  const second = deck.getByRole("slider", { name: "Gain of Analogue 1 + 2" });
+  const secondBox = await second.boundingBox();
+  const secondY = secondBox.y + secondBox.height / 2;
+  const both = (type, x) =>
+    cdp.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: x === null ? [] : [{ x, y: at.y, id: 1 }, { x: at.left + at.width - x + at.left, y: secondY, id: 2 }],
+    });
+  await both("touchStart", at.left + 150);
+  const began = Date.now();
+  for (let step = 0; Date.now() - began < 15_000; step += 1) {
+    await both("touchMove", at.left + 150 + Math.round(60 * Math.sin(step / 8)));
+    await pause(30);
+  }
+  await both("touchMove", at.left + 170);
+  await pause(60); // The browser hands moves on with its next frame.
+  const ends = [await fader.inputValue(), await second.inputValue()];
+  await both("touchEnd", null);
+  await pause(1000);
+  const perFader = ["input/1/gain", "input/2/gain"].map((address) => sent.filter((op) => op.address === address));
+  check("two fingers on two faders are heard for 15 s",
+    perFader.every((ops) => ops.length > 45) && refusals.length === 0,
+    `${perFader.map((ops) => ops.length).join(" + ")} sent, refused: ${refusals.join(" ")}`);
+  check("and both end where they were let go",
+    ends[0] !== ends[1] && perFader.every((ops, i) => String(ops.at(-1)?.value) === ends[i]) &&
+    (await fader.inputValue()) === ends[0] && (await second.inputValue()) === ends[1],
+    `let go ${ends}, sent ${perFader.map((ops) => ops.at(-1)?.value)}, shown ${[await fader.inputValue(), await second.inputValue()]}`);
+  deck.off("response", watch);
+
   // Let go right after the last move, well inside the pause after the one before.
   sent.length = 0;
   await finger("touchStart", at.left + 200, at.y);

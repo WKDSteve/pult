@@ -22,8 +22,9 @@ const METER_FLOOR = -60;
 // The hub answers an operation within 2 s, if only to say that the route did not. Nothing after this
 // long means that the way to it is gone.
 const OP_TIMEOUT_MS = 5000;
-// A fader under a finger sends at most five values a second (the hub takes 60 changes in 10 s from the
-// strictest of its limits), and the mixer glides from one to the next.
+// A fader under a finger sends at most five values a second, and the mixer glides from one to the next.
+// Each fader has its own pace: the hub takes 300 operations in 10 s, from all clients together
+// (`ops_max` of appkit-hub), and two fingers send 100.
 const LIVE_MS = 200;
 // A finger that moves less than this has not decided between the fader and the page.
 const SLOP_PX = 8;

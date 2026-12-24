@@ -167,8 +167,9 @@ p {
 }
 
 @media (pointer: coarse) {
+  /* No pinch-zoom here: two fingers on two faders would be one. The rest of the page zooms. */
   .fader {
-    touch-action: pan-y pinch-zoom;
+    touch-action: pan-y;
   }
 
   .fader input[type="range"] {
