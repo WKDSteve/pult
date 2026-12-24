@@ -6,7 +6,7 @@ Build pult from this checkout and install it for the current user, from the term
 The same entry point the other desktop apps have (scripts/build-install.ps1, scripts/uninstall.ps1),
 for a machine where no setup may be started: `cargo build --release --locked` builds both programs
 (pult.exe, the command line; pult-app.exe, the window), package-release.ps1 stages them in the shape
-of the release zip and install.ps1 installs that, the one installer for a build and for a release:
+of the release zip and its "pult.exe install" installs that, the one installer for a build and a release:
 %LOCALAPPDATA%\pult\bin (or $env:PULT_INSTALL_DIR), a Start menu entry "pult" that opens the window
 and an entry in Settings > Apps. No administrator rights; a file built on this machine carries no
 Mark-of-the-Web. A pult that runs goes on with the old program until it is closed. Your profiles are
@@ -17,6 +17,9 @@ build (-BuildOnly), installing there is refused.
 
 .PARAMETER BuildOnly
 Build target\release\pult.exe and pult-app.exe and stop (no install).
+
+.PARAMETER NoPath
+Do not put the folder of the command "pult" on the PATH of the user (the starter is made anyway).
 
 .PARAMETER AllowElevated
 Install although the session is elevated (for a build machine).
@@ -84,7 +87,11 @@ try {
     $stage = Join-Path ([IO.Path]::GetTempPath()) ('pult-build-install-' + [Guid]::NewGuid().ToString('N'))
     try {
         & (Join-Path $PSScriptRoot 'package-release.ps1') -BuildDir $built -StageDir $stage -NoZip
-        & (Join-Path $PSScriptRoot 'install.ps1') -PayloadDir $stage -AllowElevated:$AllowElevated -NoPath:$NoPath
+        $options = @()
+        if ($NoPath) { $options += '--no-path' }
+        if ($AllowElevated) { $options += '--allow-elevated' }
+        & (Join-Path $stage 'pult.exe') install @options
+        if ($LASTEXITCODE -ne 0) { Exit-Build "the install failed (exit code $LASTEXITCODE)" }
     }
     finally {
         if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }

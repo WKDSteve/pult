@@ -551,7 +551,7 @@ die Anmeldung danach nur für diesen Tab, bis die Route endet. Nach dem Ende der
 
 In `hub-desktop` ist pult eine Kachel: Sie startet das Fenster mit dem zuletzt geöffneten Profil, zeigt die Fernbedienung,
 zeigt, ob eine Route läuft, und beendet sie. Dafür müssen `pult.exe` und `pult-app.exe` nebeneinander liegen, wie
-`scripts\build-install.ps1` sie ablegt.
+`pult.exe install` sie ablegt.
 
 ### Ein MIDI-Controller
 

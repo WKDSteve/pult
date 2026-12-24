@@ -6,7 +6,7 @@ return {
   task = "pult/stufe-3-ui",
   engine = "manual",
   steps = {
-    { ask = "gh release download latest -R WKDSteve/pult, unpacked, install.ps1: did it install?" },
+    { ask = "The zip of the pre-release latest, loaded in the browser and unpacked in Explorer, .\\pult.exe install: did it install?" },
     { ask = "The start menu opens the window?" },
     { ask = "The tray icon is there, and closing the window keeps the sound?" },
     { ask = "pult reopens the last profile without an argument?" },

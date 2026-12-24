@@ -27,6 +27,7 @@ pult-midi = { path = "crates/pult-midi" }
 # The kit the local hubs of all these apps are built on, pinned by its tag.
 appkit-core = { git = "https://github.com/WKDSteve/appkit", tag = "v0.120.0" }
 appkit-hub = { git = "https://github.com/WKDSteve/appkit", tag = "v0.120.0" }
+appkit-install = { git = "https://github.com/WKDSteve/appkit", tag = "v0.120.0" }
 appkit-testkit = { git = "https://github.com/WKDSteve/appkit", tag = "v0.120.0" }
 appkit-uninstall = { git = "https://github.com/WKDSteve/appkit", tag = "v0.120.0" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }

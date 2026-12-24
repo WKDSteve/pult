@@ -3,12 +3,10 @@
 Pack the release zip of pult from prebuilt programs: pult-<version>-x86_64-pc-windows-msvc.zip.
 
 .DESCRIPTION
-Nothing is built here. The zip holds, in one folder, exactly what scripts\install.ps1 installs:
+Nothing is built here. The zip holds, in one folder, exactly what "pult.exe install" installs:
 
-  pult.exe, pult-app.exe    the command line and the window
-  install.ps1               installs this zip's content for the current user
-  uninstall-entry.ps1       the entry in Settings > Apps that install.ps1 writes (appkit's release kit)
-  uninstall.ps1, example-profile.toml (examples\pult.toml), LICENSE, README.md (how to install), VERSION
+  pult.exe, pult-app.exe    the command line, which is the installer too, and the window
+  example-profile.toml (examples\pult.toml), LICENSE, README.md (how to install), VERSION
 
 The zip is reproducible: entries are sorted, use forward slashes and a fixed timestamp, so the same
 programs give the same bytes (and the same checksum) when packed by the same PowerShell/.NET runtime.
@@ -18,13 +16,12 @@ the one of the release.
 
 It packs the programs that are in -BuildDir; it does not know whether they are fresh.
 
-The release is a zip plus scripts, not a setup.exe: an unsigned setup would be stopped by SmartScreen
-exactly like the programs, and the scripts already do the per-user install. There are two programs, so
-the kit's own install script (which wants one program with an `install` command, or a setup) does not
-fit either.
+The release is a zip without a script and without a setup.exe: the program puts its own release in place
+(crates\pult-cli\src\install.rs), so nobody has to turn off the execution policy or take the
+Mark-of-the-Web off a download.
 
-build-install.ps1 uses -StageDir and -NoZip: it stages the same folder from a fresh build and hands it
-to install.ps1, so the checkout install and the zip install are one code path.
+build-install.ps1 uses -StageDir and -NoZip: it stages the same folder from a fresh build and runs the
+"pult.exe install" in it, so the checkout install and the zip install are one code path.
 
 .PARAMETER BuildDir
 The folder with pult.exe and pult-app.exe (default target\release of this checkout).
@@ -129,13 +126,10 @@ try {
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
     foreach ($name in $programs) { Copy-Into (Join-Path $BuildDir "$name.exe") "$name.exe" }
-    Copy-Into (Join-Path $PSScriptRoot 'install.ps1') 'install.ps1'
-    Copy-Into (Join-Path $PSScriptRoot 'uninstall.ps1') 'uninstall.ps1'
-    Copy-Into (Join-Path $PSScriptRoot 'uninstall-entry.ps1') 'uninstall-entry.ps1'
     Copy-Into (Join-Path $root 'examples\pult.toml') 'example-profile.toml'
     Copy-Into (Join-Path $root 'LICENSE') 'LICENSE'
     Copy-Into (Join-Path $PSScriptRoot 'release-readme.md') 'README.md'
-    # LF and no BOM: it is read by install.ps1 and by people.
+    # LF and no BOM: it is read by the installer and by people.
     [IO.File]::WriteAllText((Join-Path $stage 'VERSION'), "$label`n", (New-Object Text.UTF8Encoding($false)))
 
     if ($NoZip) {

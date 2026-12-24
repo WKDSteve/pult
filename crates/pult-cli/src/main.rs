@@ -5,6 +5,8 @@
 mod args;
 mod command_entry;
 mod console;
+#[cfg(windows)]
+mod install;
 mod measure;
 mod monitor;
 mod remote;
@@ -69,6 +71,10 @@ fn main() -> ExitCode {
         Command::Run(spec) => start_run(&spec),
         Command::Remote(request) => return remote::run(&request),
         Command::Entry(entry) => command_entry::run_system(&entry),
+        #[cfg(windows)]
+        Command::Install(spec) => install::run(&spec),
+        #[cfg(not(windows))]
+        Command::Install(_) => Err("install is for the release zip of Windows".to_owned()),
         Command::Record(spec) => measure::record(&spec).map(|lines| {
             for line in lines {
                 println!("{line}");

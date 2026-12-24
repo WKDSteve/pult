@@ -51,9 +51,12 @@ USAGE:
     pult clicks <FILE.wav> [--freq <HZ>] [--quiet <S>] [--skip <S>] [--until <S>]
     pult roundtrip --to <OUTPUT> --from <INPUT|out:OUTPUT> [--count <N>] [--gap-ms <MS>]
                    [--gain-db <DB>] [--keep <FILE.wav>]
+    pult install [--no-path] [--desktop-shortcut] [--install-dir <DIR>]
+              (Windows: installs the unpacked release zip this program lies in, for the current
+              user; remove it in Settings > Apps)
     pult command install [--no-path]    pult command remove
               (the command `pult` in any new terminal: a starter in the family folder, which goes
-              on the PATH of the user unless --no-path; the installer runs this)
+              on the PATH of the user unless --no-path; pult install does it too)
     pult help | --help
     pult --version
 
@@ -239,6 +242,7 @@ pub enum Command {
     Remote(Remote),
     /// Make or take away the command `pult` in any terminal.
     Entry(Entry),
+    Install(InstallSpec),
     /// Print the usage.
     Help,
     /// Print the version.
@@ -286,6 +290,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, UsageEr
         "record" => parse_record(args).map(Command::Record),
         "clicks" => parse_clicks(args).map(Command::Clicks),
         "roundtrip" => parse_roundtrip(args).map(Command::RoundTrip),
+        "install" => parse_install(args).map(Command::Install),
         "command" => parse_entry(args).map(Command::Entry),
         "scenes" => no_more(args).map(|()| Command::Remote(Remote::Scenes)),
         "show" => match args.next().as_deref() {
@@ -362,6 +367,52 @@ fn parse_entry(mut args: impl Iterator<Item = String>) -> Result<Entry, UsageErr
         Some("remove") => no_more(args).map(|()| Entry::Remove),
         _ => Err(usage("command needs install [--no-path] or remove")),
     }
+}
+
+/// What `pult install` puts where; what is not given comes from a `PULT_*` variable or the user's folders.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InstallSpec {
+    /// The unpacked release, instead of the folder of this program.
+    pub payload: Option<String>,
+    pub install_dir: Option<String>,
+    pub start_menu_dir: Option<String>,
+    pub desktop_dir: Option<String>,
+    /// The key that stands for `HKCU:\Software`, for tests.
+    pub registry_root: Option<String>,
+    pub desktop_shortcut: bool,
+    pub no_path: bool,
+    pub allow_elevated: bool,
+}
+
+fn parse_install(mut args: impl Iterator<Item = String>) -> Result<InstallSpec, UsageError> {
+    let mut spec = InstallSpec::default();
+    while let Some(arg) = args.next() {
+        let slot = match arg.as_str() {
+            "--payload" => &mut spec.payload,
+            "--install-dir" => &mut spec.install_dir,
+            "--start-menu-dir" => &mut spec.start_menu_dir,
+            "--desktop-dir" => &mut spec.desktop_dir,
+            "--registry-root" => &mut spec.registry_root,
+            "--desktop-shortcut" => {
+                spec.desktop_shortcut = true;
+                continue;
+            }
+            "--no-path" => {
+                spec.no_path = true;
+                continue;
+            }
+            "--allow-elevated" => {
+                spec.allow_elevated = true;
+                continue;
+            }
+            other => return Err(usage(format!("unexpected argument \"{other}\""))),
+        };
+        match args.next().filter(|value| !value.is_empty()) {
+            Some(value) => once(slot, value, &arg)?,
+            None => return Err(usage(format!("{arg} needs a value"))),
+        }
+    }
+    Ok(spec)
 }
 
 fn no_more(mut args: impl Iterator<Item = String>) -> Result<(), UsageError> {
@@ -680,7 +731,23 @@ mod tests {
             Ok(Command::Entry(Entry::Install { no_path: true }))
         );
         assert_eq!(words("command remove"), Ok(Command::Entry(Entry::Remove)));
+        assert_eq!(
+            words("install"),
+            Ok(Command::Install(InstallSpec::default()))
+        );
+        assert_eq!(
+            words("install --no-path --desktop-shortcut --install-dir D:\\x"),
+            Ok(Command::Install(InstallSpec {
+                install_dir: Some("D:\\x".to_owned()),
+                desktop_shortcut: true,
+                no_path: true,
+                ..InstallSpec::default()
+            }))
+        );
         for bad in [
+            "install --install-dir",
+            "install here",
+            "install --payload a --payload b",
             "command",
             "command add",
             "command remove --no-path",

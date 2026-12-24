@@ -3,14 +3,14 @@
 Remove pult for the current user on Windows, without administrator rights.
 
 .DESCRIPTION
-Takes away what scripts/install.ps1 made (also through build-install.ps1): the command "pult" of the
+Takes away what "pult.exe install" made (also through build-install.ps1): the command "pult" of the
 terminal (its starter, and with the last starter of the family the folder's entry on the PATH of the
 user; "pult.exe command remove" does it), the files of the install
 folder (%LOCALAPPDATA%\pult\bin, or $env:PULT_INSTALL_DIR), the Start menu entry, the entry in
 Settings > Apps and the start with Windows when it starts this install. Only the files the installer
 puts there go; a folder that holds anything else stays.
 
-This is the way for the terminal. The entry in Settings > Apps does the same without a script and
+This is the way from a checkout; the release zip does not hold it. The entry in Settings > Apps does the same without a script and
 without a console window: it runs the installed window as "pult-app.exe --uninstall"
 (crates/pult-app/src/uninstall.rs, which keeps the checks of this script).
 

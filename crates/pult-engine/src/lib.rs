@@ -58,6 +58,13 @@ pub use record::{LOOPBACK_PREFIX, Recording, record};
 pub use roundtrip::{RoundTrip, RoundTripSpec, SHORTEST_GAP_MS, roundtrip};
 use slot::{Feed, Health, InputFeed, Slot, Source, fault_recorder};
 
+/// Whether this process has the rights of an administrator (`pult install` refuses them).
+#[cfg(windows)]
+#[must_use]
+pub fn elevated() -> bool {
+    ffi::elevated()
+}
+
 /// Weight of one resampler chunk in the drift control's level average: with 10 ms callbacks
 /// the average spans about 1.3 s, long enough to flatten the block jitter of virtual cables.
 const DRIFT_SMOOTHING: f64 = 1.0 / 128.0;

@@ -1,7 +1,7 @@
 # pult: install from this zip
 
-This is the Windows release of pult, the personal virtual audio mixer. It is a zip with install
-scripts, not a setup.exe. It is not signed (see "SmartScreen" below), and it is meant for private
+This is the Windows release of pult, the personal virtual audio mixer. It is a zip whose
+program installs itself, not a setup.exe. It is not signed (see "SmartScreen" below), and it is meant for private
 machines, not for a managed workstation.
 
 ## What you need
@@ -10,26 +10,21 @@ machines, not for a managed workstation.
 - For the sound of all programs at once, a virtual cable such as VB-CABLE, which you install yourself:
   it does not belong to pult and is not in this zip. A single program can be a source without one.
 
-## Check and unblock the download
+## Check the download
 
-Do this in the folder you downloaded the zip to, **before you unpack it**. Compare the hash with the
-line for this zip in `SHA256SUMS` of the same release:
+In a PowerShell in the folder you downloaded the zip and `SHA256SUMS` to; `$f` is the name of the zip:
 
 ```powershell
-(Get-FileHash .\pult-*.zip -Algorithm SHA256).Hash.ToLower()
-Unblock-File .\pult-*.zip      # removes the Mark-of-the-Web; what you unpack from it carries none
+$f = 'pult-windows-x86_64.zip'; if ((Get-Content .\SHA256SUMS) -match "^$((Get-FileHash .\$f).Hash)\s+\*?$f$") { 'checksum ok' } else { 'checksum WRONG: delete the file' }
 ```
 
 ## Install
 
-Unpack the zip into a **new, empty folder** (the installer stops when it finds files in it that a
-release does not have). If you unpacked it before unblocking it, run `Get-ChildItem | Unblock-File` in
-the unpacked folder now: the installer copies the marks along to the installed programs, and Windows
-would stop their first start (see "SmartScreen"). Then, in a normal (not elevated) PowerShell in that
-folder:
+Unpack the zip in Explorer into a **new, empty folder** (the installer stops when it finds files in it
+that a release does not have). Then, in a normal (not elevated) PowerShell in that folder:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+.\pult.exe install
 ```
 
 It installs for the current user, without administrator rights:
@@ -37,12 +32,13 @@ It installs for the current user, without administrator rights:
 | What | Where |
 |---|---|
 | `pult.exe` (command line), `pult-app.exe` (window) | `%LOCALAPPDATA%\pult\bin` |
-| `uninstall.ps1`, `example-profile.toml`, `LICENSE`, `README.md`, `VERSION` | the same folder |
-| Start menu entry *pult*, entry in *Settings > Apps* | your Start menu, your registry |
+| `example-profile.toml`, `LICENSE`, `README.md`, `VERSION` | the same folder |
+| The command `pult` for new terminals (`--no-path`: without the entry on your `PATH`) | `%LOCALAPPDATA%\appkit-family\bin` |
+| Start menu entry *pult* (`--desktop-shortcut`: one on the desktop too), entry in *Settings > Apps* | your Start menu, your registry |
 
 Your profiles and `%APPDATA%\pult` (settings, logs) are never touched. Installing again replaces the
 files; a pult that runs goes on with the old program until you close it, so the sound does not stop.
-It refuses a folder (`-InstallDir`) that holds files of somebody else's and no pult install.
+It refuses a folder (`--install-dir`) that holds files of somebody else's and no pult install.
 
 ## First start
 
@@ -63,20 +59,19 @@ open.
 
 ## SmartScreen
 
-Nothing here is code-signed. A zip you downloaded in a browser carries a Mark-of-the-Web, and so does
-everything you unpack from it with Explorer. `-ExecutionPolicy Bypass` runs the scripts regardless, but
-the first start of `pult-app.exe` can be stopped ("Windows protected your PC": *More info*, then *Run
-anyway*) if the mark is still on the file. That is why the zip is unblocked before it is unpacked,
-above. The checksum tells you the zip is the release's; it is no signature.
+Nothing here is code-signed. A zip you downloaded in a browser carries a Mark-of-the-Web, and so do the
+files you unpack from it with Explorer and the installed programs. Windows can therefore stop the first
+start of pult ("Windows protected your PC": *More info*, then *Run anyway*). Leave the mark where it is: it
+is what Windows checks. The checksum tells you the zip is the release's; it is no signature.
 
 ## Uninstall
 
 *Settings > Apps > pult*: the window program removes its own install (`pult-app.exe --uninstall`). It
-asks first, in a window; no PowerShell and no console window opens. From a terminal the script does
-the same:
+asks first, in a window; no PowerShell and no console window opens. From a terminal it is the same
+command:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\pult\bin\uninstall.ps1"
+& "$env:LOCALAPPDATA\pult\bin\pult-app.exe" --uninstall
 ```
 
 Close pult first (*Quit pult* in the tray menu). Your profiles and `%APPDATA%\pult` stay; delete that

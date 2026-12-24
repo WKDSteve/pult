@@ -2,7 +2,7 @@
 # put on the pre-release `latest`, whose file is replaced each time. It is for looking at the newest state,
 # not a release: no version tag, not signed. A release stays a deliberate act (release.yml, rule NREL-07).
 #
-#   pult-windows-x86_64.zip   the same content as a release zip (programs, install.ps1, ...); its VERSION says
+#   pult-windows-x86_64.zip   the same content as a release zip (programs, profile, ...); its VERSION says
 #                             <version>+<short commit>, which the install shows in Settings > Apps
 #   SHA256SUMS                the checksum of the zip
 #

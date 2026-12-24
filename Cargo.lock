@@ -289,6 +289,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "appkit-install"
+version = "0.0.0"
+source = "git+https://github.com/WKDSteve/appkit?tag=v0.120.0#3e38f69ce0ade725be9b2436e14a7ecfb5cd0b37"
+
+[[package]]
 name = "appkit-scratch"
 version = "0.0.0"
 source = "git+https://github.com/WKDSteve/appkit?tag=v0.120.0#3e38f69ce0ade725be9b2436e14a7ecfb5cd0b37"
@@ -3633,6 +3638,8 @@ dependencies = [
 name = "pult-cli"
 version = "0.1.0"
 dependencies = [
+ "appkit-hub",
+ "appkit-install",
  "assert_no_alloc",
  "crossterm",
  "pult-core",

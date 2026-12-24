@@ -4,8 +4,8 @@
 //! The work is the kit's (`appkit_hub::cli_entry`, the same files and the same `PATH` entry as every app of the
 //! family): a starter `pult.cmd` (and `pult` for Git Bash) in `<family>\bin` that starts `pult.exe` with all arguments
 //! and hands its exit code back, and that one folder once on the `PATH` of the user (`HKCU\Environment`, the type of the
-//! value kept, `WM_SETTINGCHANGE` after). `pult command install` (the installer runs it) and `pult command remove`
-//! (`uninstall.ps1`, and `pult-app --uninstall` through [`remove_after_uninstall`]) are the two ends.
+//! value kept, `WM_SETTINGCHANGE` after). `pult command install` (`pult install` does it too) and `pult command remove`
+//! (`scripts/uninstall.ps1`, and `pult-app --uninstall` through [`remove_after_uninstall`]) are the two ends.
 //!
 //! The `PATH` of the user is only ever written for the real family folder: a run with `APPKIT_FAMILY_DIR` set (the
 //! tests) writes its starter there and leaves the registry alone.

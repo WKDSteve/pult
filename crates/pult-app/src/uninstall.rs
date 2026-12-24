@@ -1,8 +1,8 @@
 //! `pult-app --uninstall`: the program removes the install it is part of, in its own process.
 //!
 //! This is what the entry in Settings > Apps runs. The work is `appkit-uninstall`'s (the kit's
-//! crate that pult, streamtap and the other apps share): it takes away what `scripts/install.ps1`
-//! made, with the checks of `scripts/uninstall.ps1` (which stays, for the terminal): the start
+//! crate that pult, streamtap and the other apps share): it takes away what `pult install`
+//! made (`scripts/uninstall.ps1` does the same from a checkout): the start
 //! with Windows, the Start menu entry and the desktop shortcut when they lead into this install,
 //! the files of a release, and last the entry in Settings > Apps. It asks first, in a window; no
 //! shell and no other process is started. The program cannot delete its own file and moves it to
@@ -44,6 +44,7 @@ pub const PRODUCT: Product = Product {
     files: &[
         "pult.exe",
         "pult-app.exe",
+        // Of a release before `pult install`.
         "uninstall.ps1",
         "example-profile.toml",
         "LICENSE",

@@ -27,6 +27,7 @@ use windows::Win32::Media::Audio::{
     WAVEFORMATEX,
 };
 use windows::Win32::Media::Multimedia::WAVE_FORMAT_IEEE_FLOAT;
+use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::System::Com::StructuredStorage::{
     PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
 };
@@ -39,10 +40,10 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows::Win32::System::Threading::{
     AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW, CreateMutexW,
-    GetCurrentProcess, OpenMutexW, OpenProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-    PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE, PROCESS_SYNCHRONIZE,
-    ProcessPowerThrottling, SYNCHRONIZATION_SYNCHRONIZE, SetProcessInformation,
-    WaitForMultipleObjects,
+    GetCurrentProcess, OpenMutexW, OpenProcess, OpenProcessToken,
+    PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+    PROCESS_POWER_THROTTLING_STATE, PROCESS_SYNCHRONIZE, ProcessPowerThrottling,
+    SYNCHRONIZATION_SYNCHRONIZE, SetProcessInformation, WaitForMultipleObjects,
 };
 use windows::Win32::System::Variant::VT_BLOB;
 use windows::core::{HSTRING, Interface, PCWSTR, Result, w};
@@ -139,6 +140,31 @@ pub(crate) fn keep_full_speed() -> Result<()> {
             u32::try_from(size_of::<PROCESS_POWER_THROTTLING_STATE>()).unwrap_or(u32::MAX),
         )
     }
+}
+
+/// Whether this process has the rights of an administrator. When Windows does not say: no.
+pub(crate) fn elevated() -> bool {
+    let mut token = HANDLE::default();
+    // SAFETY: the pseudo handle of this process needs no closing; Windows writes only `token`.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) }.is_err() {
+        return false;
+    }
+    let token = Handle(token);
+    let mut state = TOKEN_ELEVATION::default();
+    let size = u32::try_from(size_of::<TOKEN_ELEVATION>()).unwrap_or(u32::MAX);
+    let mut written = 0;
+    // SAFETY: `token` lives across the call; `state` is a complete
+    // structure of the size passed, and Windows writes only into it and `written`.
+    let asked = unsafe {
+        GetTokenInformation(
+            token.0,
+            TokenElevation,
+            Some((&raw mut state).cast()),
+            size,
+            &raw mut written,
+        )
+    };
+    asked.is_ok() && state.TokenIsElevated != 0
 }
 
 /// One running process.

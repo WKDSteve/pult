@@ -23,5 +23,11 @@ assert_no_alloc.workspace = true
 crossterm.workspace = true
 serde_json.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+# src/install.rs: `pult install` puts the release in place (the crate of the kit, its Windows calls are its own); of
+# appkit-hub the registry of the user, for the start with Windows.
+appkit-hub.workspace = true
+appkit-install.workspace = true
+
 [lints]
 workspace = true

@@ -147,14 +147,14 @@ jobs:
       # Installs the toolchain of rust-toolchain.toml when it is missing, then names it.
       - run: rustup show active-toolchain || rustup toolchain install
       - run: rustc --version && cargo --version
-      # The release zip from stand-ins for the programs, and its install and uninstall into temp places.
+      # The release zip from stand-ins for the programs.
       - run: pwsh -NoProfile -File scripts/test-release.ps1
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # pult-app's snapshot tests render through wgpu (WARP on the hosted runner).
       - run: cargo test --workspace --locked
-      # The entry of Settings > Apps is the window program itself (pult-app --uninstall): the build of
-      # this job removes a temp install with it, through the same script that checks the release zip.
-      - run: cargo build -p pult-app --locked
+      # The programs install and remove themselves (pult install; pult-app --uninstall, the entry of Settings > Apps):
+      # the build of this job does both in temp places, through the same script that checks the release zip.
+      - run: cargo build -p pult-cli -p pult-app --locked
       - run: pwsh -NoProfile -File scripts/test-release.ps1 -AppExe target/debug/pult-app.exe
       # A snapshot that does not match leaves <name>.new.png and <name>.diff.png beside it.
       - if: failure()

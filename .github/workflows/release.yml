@@ -2,13 +2,13 @@
 # opens, installs from and clicks through before publishing it (rule NREL-07). Nothing here
 # publishes.
 #
-# What it makes (a zip with install scripts, not a setup.exe: an unsigned setup is stopped by SmartScreen
-# like the programs themselves, and install.ps1 already does the per-user install):
-#   pult-X.Y.Z-x86_64-pc-windows-msvc.zip   pult.exe, pult-app.exe, install.ps1, uninstall.ps1,
-#                                           example-profile.toml, LICENSE, README.md, VERSION
+# What it makes (a zip that installs itself, not a setup.exe: an unsigned setup is stopped by SmartScreen
+# like the programs themselves, and "pult.exe install" already does the per-user install):
+#   pult-X.Y.Z-x86_64-pc-windows-msvc.zip   pult.exe, pult-app.exe, example-profile.toml, LICENSE,
+#                                           README.md, VERSION
 #   SHA256SUMS                              the checksum of the zip
-# The kit's own stamped install.ps1 is not used: it needs one program with an `install` command (kind hub) or a
-# setup (nsis, inno), and pult is two programs. The install script is in the zip.
+# The kit's own stamped install.ps1 is not used: it needs one program (kind hub) or a setup (nsis, inno), and pult is
+# two programs.
 #
 # Runs on the self-hosted Windows runner of the maintainer (`runs-on: [self-hosted, windows]`, by the
 # author's choice), so only Windows is built. The release-kit actions run there by Git Bash. appkit is public and read
@@ -121,7 +121,7 @@ jobs:
           test -f "dist/$name"
           echo "file=dist/$name" >> "$GITHUB_OUTPUT"
       # What the archive holds, without installing it on the runner: the checks unpack it into a temp folder and run
-      # its install.ps1 into temp places with a throw-away registry key (the runner's own Start menu, uninstall
+      # its "pult.exe install" into temp places with a throw-away registry key (the runner's own Start menu, uninstall
       # entries and Run values are left alone).
       - name: Check the archive
         env:

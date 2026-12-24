@@ -95,7 +95,7 @@ Dieselbe Folge über echte Geräte fährt `python tools/click-run.py target/debu
 
 Welche Geräte ein Messlauf benutzen darf: Automatische Sitzungen (KI-Agenten, Skripte ohne jemanden am Rechner) benutzen nur „Voicemeeter In 4“ und „Voicemeeter In 5“, die nach Vereinbarung niemand hört. Alles andere, auch VB-CABLE, das Scarlett und Onboard, kann Teil dessen sein, was gerade zu hören ist; Läufe darüber fährt der Nutzer selbst von Hand.
 
-Die Toolchain gibt `rust-toolchain.toml` vor, die CI läuft auf gehosteten Runnern von GitHub (Windows, Linux, macOS nebeneinander, `.github/workflows/ci.yml`); Release und Rolling-Build bauen auf dem eigenen Windows-Runner. `scripts\test-release.ps1` prüft Zip, Installation und Deinstallation ohne Build und ohne echte Installation.
+Die Toolchain gibt `rust-toolchain.toml` vor, die CI läuft auf gehosteten Runnern von GitHub (Windows, Linux, macOS nebeneinander, `.github/workflows/ci.yml`); Release und Rolling-Build bauen auf dem eigenen Windows-Runner. `scripts\test-release.ps1` prüft das Zip ohne Build, mit `-AppExe target\debug\pult-app.exe` auch Installation und Deinstallation, ohne echte Installation.
 
 Die Bilder-Tests (`crates/pult-app/tests/design.rs`) rendern über wgpu. Unter WSL wählt Mesa dafür seinen d3d12-Treiber (die GPU von Windows), und der Testprozess stürzt dann in etwa der Hälfte der Läufe beim Abbau mit `SIGSEGV` ab, nachdem die Bilder schon gestimmt haben (gemessen mit Mesa 26.3.1, 12 von 20 Läufen). Mit Mesas Software-Renderer läuft er stabil (30 von 30): unter WSL deshalb `GALLIUM_DRIVER=llvmpipe cargo test --workspace`; `testing ci` setzt das außerhalb von Windows selbst (`.testing.lua`, auf anderem Linux schadet es nicht). Die gehostete Linux-CI rendert über lavapipe und braucht es nicht.
 
@@ -103,25 +103,29 @@ Debug- und Test-Builds tragen nur Zeilentabellen (`[profile.dev] debug = "line-t
 
 ## Installieren
 
-Alles für den eigenen Benutzer, ohne Setup und ohne Adminrechte: Programme und Skripte nach `%LOCALAPPDATA%\pult\bin`, ein Startmenü-Eintrag „pult“ für das Fenster und ein Eintrag in *Einstellungen > Apps*. Profile und `%APPDATA%\pult` bleiben unberührt. Ein laufendes pult spielt beim Update mit dem alten Programm weiter, bis es geschlossen wird. Nichts ist signiert; nur für private Rechner, nicht für einen verwalteten Arbeitsrechner.
+Alles für den eigenen Benutzer, ohne Setup und ohne Adminrechte: Programme nach `%LOCALAPPDATA%\pult\bin`, ein Startmenü-Eintrag „pult“ für das Fenster und ein Eintrag in *Einstellungen > Apps*. Profile und `%APPDATA%\pult` bleiben unberührt. Ein laufendes pult spielt beim Update mit dem alten Programm weiter, bis es geschlossen wird. Nichts ist signiert; nur für private Rechner, nicht für einen verwalteten Arbeitsrechner.
 
-- **Rolling-Build:** Nach jedem grünen CI-Lauf auf `main` liegt der Stand auf dem Pre-Release [`latest`](https://github.com/WKDSteve/pult/releases/tag/latest) als `pult-windows-x86_64.zip`.
+- **Rolling-Build:** Nach jedem grünen CI-Lauf auf `main` liegt der Stand auf dem Pre-Release [`latest`](https://github.com/WKDSteve/pult/releases/tag/latest).
+  1. `pult-windows-x86_64.zip` und `SHA256SUMS` im Browser laden.
+  2. In einer PowerShell im Download-Ordner prüfen:
 
-  ```
-  gh release download latest -R WKDSteve/pult -D pult-latest
-  cd pult-latest
-  Unblock-File .\pult-windows-x86_64.zip
-  Expand-Archive .\pult-windows-x86_64.zip -DestinationPath .\entpackt
-  powershell -NoProfile -ExecutionPolicy Bypass -File .\entpackt\install.ps1
-  ```
+     ```powershell
+     $f = 'pult-windows-x86_64.zip'; if ((Get-Content .\SHA256SUMS) -match "^$((Get-FileHash .\$f).Hash)\s+\*?$f$") { 'checksum ok' } else { 'checksum WRONG: delete the file' }
+     ```
 
-  Die Prüfsumme steht in `SHA256SUMS` daneben, die Schritte im `README.md` des Zips.
+  3. Das Zip im Explorer in einen neuen, leeren Ordner entpacken und dort in einer normalen PowerShell (ohne Adminrechte) starten:
+
+     ```powershell
+     .\pult.exe install
+     ```
+
+  Das Programm richtet sich selbst ein, ohne Skript. Beim ersten Start kann SmartScreen fragen, weil nichts signiert ist. Mehr steht im `README.md` des Zips.
 - **Release:** Ein Tag `vX.Y.Z` macht einen Entwurf mit `pult-X.Y.Z-x86_64-pc-windows-msvc.zip`, den ein Mensch ansieht und veröffentlicht (`.github/workflows/release.yml`).
-- **Aus dem Checkout:** `scripts\build-install.ps1` baut und ruft denselben `install.ps1` (`-BuildOnly` baut nur).
+- **Aus dem Checkout:** `scripts\build-install.ps1` baut und ruft dasselbe `pult.exe install` (`-BuildOnly` baut nur).
 
-**Der Befehl `pult` im Terminal:** Der Installer legt einen Starter `pult.cmd` (und `pult` für Git Bash) in `%LOCALAPPDATA%\appkit-family\bin` an und trägt diesen einen Ordner einmal in den Benutzer-`PATH` ein (`HKCU\Environment`, keine Administratorrechte, nie doppelt). Danach ruft jedes *neue* Terminal `pult mute mikro` oder `pult show` mit dem Namen auf; ein schon offenes Terminal sieht den Eintrag erst nach einem Neustart. Wer den `PATH` nicht ändern will, installiert mit `-NoPath` (`install.ps1 -NoPath`, ebenso `build-install.ps1 -NoPath`): der Starter wird trotzdem angelegt, den Ordner trägt man selbst ein. Der Befehl dahinter ist `pult command install [--no-path]` und `pult command remove`. Unter Linux und macOS bleibt es bei `~/.local/bin`; fehlt der Ordner im `PATH`, sagt `install` es, geändert wird er nicht.
+**Der Befehl `pult` im Terminal:** Der Installer legt einen Starter `pult.cmd` (und `pult` für Git Bash) in `%LOCALAPPDATA%\appkit-family\bin` an und trägt diesen einen Ordner einmal in den Benutzer-`PATH` ein (`HKCU\Environment`, keine Administratorrechte, nie doppelt). Danach ruft jedes *neue* Terminal `pult mute mikro` oder `pult show` mit dem Namen auf; ein schon offenes Terminal sieht den Eintrag erst nach einem Neustart. Wer den `PATH` nicht ändern will, installiert mit `pult.exe install --no-path` (aus dem Checkout `build-install.ps1 -NoPath`): der Starter wird trotzdem angelegt, den Ordner trägt man selbst ein. Der Befehl dahinter ist `pult command install [--no-path]` und `pult command remove`. Unter Linux und macOS bleibt es bei `~/.local/bin`; fehlt der Ordner im `PATH`, sagt `install` es, geändert wird er nicht.
 
-Entfernen: *Einstellungen > Apps > pult* (das Fenster-Programm entfernt seine Installation selbst, `pult-app.exe --uninstall`, mit Rückfrage in einem Fenster, ohne PowerShell und ohne Konsolenfenster) oder im Terminal `uninstall.ps1` im Installationsordner. Beides nimmt auch den Starter zurück, den Ordner mit seinem `PATH`-Eintrag, sobald kein Starter der Familie mehr darin liegt.
+Entfernen: *Einstellungen > Apps > pult* (das Fenster-Programm entfernt seine Installation selbst, `pult-app.exe --uninstall`, mit Rückfrage in einem Fenster, ohne PowerShell und ohne Konsolenfenster) oder im Terminal mit genau diesem Aufruf, aus dem Checkout auch mit `scripts\uninstall.ps1`. Beides nimmt auch den Starter zurück, den Ordner mit seinem `PATH`-Eintrag, sobald kein Starter der Familie mehr darin liegt.
 
 ## Planung
 
