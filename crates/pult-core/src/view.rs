@@ -364,6 +364,26 @@ impl BusView {
     }
 }
 
+/// What to record of a bus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rec {
+    /// Nothing (any more).
+    Off,
+    /// What it plays, in one file.
+    Mix,
+    /// Every input that is routed to it, in a file of its own.
+    Tracks,
+}
+
+impl Action {
+    /// What the record switch of a bus does: it records what the bus plays, or nothing any more.
+    #[must_use]
+    pub const fn record(bus: usize, on: bool) -> Self {
+        let rec = if on { Rec::Mix } else { Rec::Off };
+        Self::BusRecord { bus, rec }
+    }
+}
+
 /// The recording of a bus.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RecordingView {
@@ -371,7 +391,8 @@ pub struct RecordingView {
     pub seconds: f64,
     /// Seconds that were missing and are silence in it.
     pub missing_s: f64,
-    /// The name of the file that is written, without its folder.
+    /// The name of the file that is written, without its folder; for several the first, and how
+    /// many more.
     pub file: String,
 }
 
@@ -504,12 +525,12 @@ pub enum Action {
         /// On.
         on: bool,
     },
-    /// Starts to record what a bus plays, or ends that.
+    /// Starts to record a bus, or ends that.
     BusRecord {
         /// Bus index.
         bus: usize,
-        /// Record or not.
-        on: bool,
+        /// What to record.
+        rec: Rec,
     },
     /// Sets what a bus does with its two sides.
     BusMix {
@@ -1407,14 +1428,18 @@ impl FakeDesk {
     }
 
     /// Pretends to record a bus: nothing is written.
-    fn set_recording(&mut self, bus: usize, on: bool) -> Reply {
+    fn set_recording(&mut self, bus: usize, rec: Rec) -> Reply {
         let bus = self.bus_mut(bus)?;
-        bus.recording = on.then(|| RecordingView {
+        let (what, state) = match rec {
+            Rec::Off => (None, "records no more"),
+            Rec::Mix => (Some("demo.wav"), "records"),
+            Rec::Tracks => (Some("demo Mic.wav and 2 more"), "records its inputs apart"),
+        };
+        bus.recording = what.map(|what| RecordingView {
             seconds: 0.0,
             missing_s: 0.0,
-            file: format!("{} demo.wav", bus.name),
+            file: format!("{} {what}", bus.name),
         });
-        let state = if on { "records" } else { "records no more" };
         Ok(vec![format!("{} {state}", bus.name)])
     }
 
@@ -1630,7 +1655,7 @@ impl Desk for FakeDesk {
                 )])
             }
             Action::BusEq { bus, on } => self.set_eq(bus, on),
-            Action::BusRecord { bus, on } => self.set_recording(bus, on),
+            Action::BusRecord { bus, rec } => self.set_recording(bus, rec),
             Action::BusMix { bus, mode } => {
                 let bus = self.bus_mut(bus)?;
                 bus.mix = mode;

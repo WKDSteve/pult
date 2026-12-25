@@ -78,6 +78,7 @@ use crate::select::{SelectError, select};
 use crate::sidechain::SidechainChange;
 use crate::strip::{HPF_RANGE_HZ, LPF_RANGE_HZ, StripChange};
 use crate::vca::VcaChange;
+use crate::view::Rec;
 
 /// An input or a bus of the running route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,8 +132,8 @@ pub enum Command {
     BusCompHpf(usize, f32),
     /// Changes one setting of the multiband compressor of a bus.
     Multiband(usize, MultibandChange),
-    /// Starts to record what a bus plays, or ends that.
-    Record(usize, bool),
+    /// Starts to record a bus, or ends that.
+    Record(usize, Rec),
     /// Sets what a bus does with its two sides.
     BusMix(usize, MixMode),
     /// Sets the delay of a bus in milliseconds.
@@ -225,8 +226,10 @@ mb <bus> low|mid|high <0..10>
                      the multiband compressor of a bus: one knob per band, so a loud bass no
                      longer turns the voices down (mb A1 low 4, mb A1 mid off); mb <bus> split
                      low|high <Hz> moves the corners, 60 to 1000 and 1000 to 10000
-rec <bus> on|off     record what the bus plays into a new WAV file (rec A1 on), in the folder pult
-                     of your music or in record_dir of the profile
+rec <bus> on|tracks|off
+                     record what the bus plays into a new WAV file (rec A1 on), in the folder pult
+                     of your music or in record_dir of the profile; tracks gives every input that
+                     is routed to the bus a file of its own, as it is before the fader
 mix <bus> stereo|mono|left|right|swap
                      what the bus does with its two sides (mix A1 mono): mono is (L+R)/2 on both,
                      so it can get quieter, left and right put one side on both
@@ -788,17 +791,20 @@ fn monitor<S: AsRef<str>>(rest: &[&str], names: Names<'_, S>) -> Result<Command,
     }
 }
 
-/// `rec <bus> on|off`; the bus may have several words.
+/// `rec <bus> on|tracks|off`; the bus may have several words.
 fn record<S: AsRef<str>>(rest: &[&str], names: Names<'_, S>) -> Result<Command, ParseError> {
-    let usage = "usage: rec <bus> on|off";
-    let Some((switch, bus)) = rest.split_last().filter(|(_, bus)| !bus.is_empty()) else {
+    let usage = "usage: rec <bus> on|tracks|off";
+    let Some((word, bus)) = rest.split_last().filter(|(_, bus)| !bus.is_empty()) else {
         return error(usage);
     };
-    let Some(on) = on_off(switch) else {
-        return error(usage);
+    let rec = match on_off(word) {
+        Some(true) => Rec::Mix,
+        Some(false) => Rec::Off,
+        None if word.eq_ignore_ascii_case("tracks") => Rec::Tracks,
+        None => return error(usage),
     };
     match target(&bus.join(" "), names)? {
-        Target::Bus(index) => Ok(Command::Record(index, on)),
+        Target::Bus(index) => Ok(Command::Record(index, rec)),
         Target::Input(_) => error("rec works on buses only"),
     }
 }
@@ -1236,8 +1242,9 @@ mod tests {
         assert_eq!(ok("comp b2 off"), Command::BusComp(1, 0.0));
         assert_eq!(ok("comp A1 mix 40"), Command::BusCompMix(0, 40.0));
         assert_eq!(ok("COMP b2 HPF 120"), Command::BusCompHpf(1, 120.0));
-        assert_eq!(ok("rec A1 on"), Command::Record(0, true));
-        assert_eq!(ok("rec b2 OFF"), Command::Record(1, false));
+        assert_eq!(ok("rec A1 on"), Command::Record(0, Rec::Mix));
+        assert_eq!(ok("rec b2 OFF"), Command::Record(1, Rec::Off));
+        assert_eq!(ok("rec A1 Tracks"), Command::Record(0, Rec::Tracks));
         assert_eq!(ok("mix A1 mono"), Command::BusMix(0, MixMode::Mono));
         assert_eq!(ok("MIX b2 Swap"), Command::BusMix(1, MixMode::Swap));
         assert_eq!(ok("delay A1 12.5"), Command::BusDelay(0, 12.5));

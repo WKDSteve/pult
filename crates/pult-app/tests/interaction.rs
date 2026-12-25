@@ -491,6 +491,22 @@ fn a_bus_is_recorded_at_its_strip_and_the_header_says_so() {
 }
 
 #[test]
+fn a_right_click_on_the_record_button_records_every_input_apart() {
+    let mut harness = harness();
+    harness.run_steps(2);
+    harness.get_by_label("A1 recording").click_secondary();
+    let view = desk_view(&mut harness);
+    let recording = view.buses[0].recording.as_ref().expect("it records");
+    assert!(recording.file.contains("and 2 more"), "{recording:?}");
+    harness.run_steps(2);
+    // While it runs a right click does nothing, and a click ends it.
+    harness.get_by_label("A1 recording").click_secondary();
+    assert!(desk_view(&mut harness).buses[0].recording.is_some());
+    harness.get_by_label("A1 recording").click();
+    assert!(desk_view(&mut harness).buses[0].recording.is_none());
+}
+
+#[test]
 fn the_equalizer_view_sets_the_limiter() {
     let mut harness = harness();
     harness.run_steps(2);

@@ -22,7 +22,7 @@ use crate::binding::{Binding, BusParam, InputParam, Value, Values};
 use crate::layout::{Control, Element, Meters, Owner, Place, Strip, StripStyle, Zone};
 use crate::theme::Theme;
 use pult_core::view::{
-    Action, BusView, GAIN_RANGE_DB, InputView, MixMode, MixerView, RecordingView, SourceKind,
+    Action, BusView, GAIN_RANGE_DB, InputView, MixMode, MixerView, Rec, RecordingView, SourceKind,
 };
 
 const HEADER_HEIGHT: f32 = 38.0;
@@ -133,6 +133,10 @@ impl Zones {
         }
     }
 }
+
+/// What the record button says on hover while nothing is recorded.
+const RECORD_HINT: &str =
+    "records what the bus plays\nright click: every input into a file of its own";
 
 /// What the record button says on hover while its bus is recorded.
 fn recorded_into(recording: &RecordingView) -> String {
@@ -584,6 +588,12 @@ impl<'v> Draw<'_, 'v> {
         let mut button = toggle(ui, &mut on, text, &label, *role, size);
         if let Some(recording) = recording {
             button = button.on_hover_text(recorded_into(recording));
+        } else if let Binding::Bus(bus, BusParam::Record) = binding {
+            button = button.on_hover_text(RECORD_HINT);
+            if button.secondary_clicked() {
+                let rec = Rec::Tracks;
+                self.actions.push(Action::BusRecord { bus, rec });
+            }
         } else if matches!(
             binding,
             Binding::Input(_, InputParam::Mute) | Binding::Bus(_, BusParam::Mute)
