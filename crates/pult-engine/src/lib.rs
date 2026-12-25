@@ -2405,10 +2405,11 @@ mod tests {
         );
     }
 
-    /// With a real stream: a bus whose own device is not there starts on its backup and says so.
-    /// Plays silence on an output a measuring run may use.
+    /// With real streams: a bus whose own device is not there starts on its backup, says so, and
+    /// goes to its own one when that comes. Plays silence on the two outputs a measuring run may
+    /// use.
     #[test]
-    #[ignore = "needs Voicemeeter In 5"]
+    #[ignore = "needs Voicemeeter In 4 and In 5"]
     fn a_route_starts_on_the_backup() {
         let program = std::env::current_exe().expect("this program");
         let program = program.file_name().expect("a name").to_string_lossy();
@@ -2424,7 +2425,18 @@ mod tests {
         std::thread::sleep(Duration::from_secs(2));
         assert_eq!(running.supervise(), [], "it plays on without a word");
         assert!(running.buses[0].present && running.slots[1].on_backup);
-        assert_eq!(running.buses[0].outages, 0);
+        // A device that is found from now on: for the route, its own one is plugged in.
+        running.slots[1].wanted = "Voicemeeter In 4".into();
+        let end = Instant::now() + slot::PROOF + Duration::from_secs(3);
+        let mut told = Vec::new();
+        while told.is_empty() && Instant::now() < end {
+            told = running.supervise();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(matches!(told[..], [Change::Back { .. }]), "{told:?}");
+        assert!(running.buses[0].device.contains("In 4"));
+        assert!(running.buses[0].present && !running.slots[1].on_backup);
+        assert_eq!(running.buses[0].outages, 0, "nothing was lost");
     }
 
     /// The whole way with real streams: the own device fails, the backup takes over, the own one
