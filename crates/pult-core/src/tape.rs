@@ -65,6 +65,10 @@ pub struct TapeTap {
     written: u64,
     /// Frames that did not fit and that the reel was not told of yet.
     missing: u64,
+    /// The recording whose start the reel could not be told of yet (0 for none), and the frames
+    /// that passed since.
+    untold: u32,
+    late: u64,
 }
 
 impl TapeTap {
@@ -75,8 +79,21 @@ impl TapeTap {
         if session != self.told || (session != 0 && channels != self.channels) {
             // A gap at the end belongs to what ends here.
             if !self.tell_missing() || !self.mark(Self::change_to(session, channels)) {
+                // No room for a mark: what plays now is missing at the start of what begins here.
+                if self.untold != session {
+                    self.untold = session;
+                    self.late = 0;
+                }
+                if session != 0 {
+                    self.late += (out.len() / channels.max(1)) as u64;
+                }
                 return;
             }
+            if self.untold == session {
+                self.missing = self.late;
+            }
+            self.untold = 0;
+            self.late = 0;
             self.told = session;
             self.channels = channels;
         }
@@ -206,6 +223,8 @@ pub fn tape(samples: usize) -> (TapeTap, TapeReel, TapeSwitch) {
             channels: 0,
             written: 0,
             missing: 0,
+            untold: 0,
+            late: 0,
         },
         TapeReel {
             samples: sound_out,
@@ -282,6 +301,60 @@ mod tests {
     }
 
     #[test]
+    fn a_start_that_could_not_be_told_begins_with_a_gap() {
+        let (mut tap, mut reel, mut switch) = tape(1024);
+        for _ in 0..MARKS / 2 {
+            switch.start();
+            tap.feed(&[], 2);
+            switch.stop();
+            tap.feed(&[], 2);
+        }
+        // Nobody read a mark so far. This one ends before the reel can hear of it.
+        switch.start();
+        tap.feed(&[0.1; 10], 2);
+        let session = switch.start();
+        tap.feed(&[0.2; 4], 2);
+        tap.feed(&[0.2; 4], 2);
+        assert_eq!(all(&mut reel).0.len(), MARKS);
+        tap.feed(&[0.3, 0.4], 2);
+        let start = Piece::Start {
+            session,
+            channels: 2,
+        };
+        let gap = Piece::Gap { frames: 4 };
+        assert_eq!(
+            all(&mut reel),
+            (vec![start, gap, Piece::Sound], vec![0.3, 0.4])
+        );
+        // What was untold is over: a stop and the next start begin without a gap.
+        switch.stop();
+        tap.feed(&[0.9; 4], 2);
+        switch.start();
+        tap.feed(&[0.5, 0.6], 2);
+        assert_eq!(all(&mut reel).0.len(), 3, "stop, start, sound");
+    }
+
+    #[test]
+    fn a_stop_that_could_not_be_told_leaves_no_gap_behind() {
+        let (mut tap, mut reel, mut switch) = tape(1024);
+        for _ in 0..MARKS {
+            switch.start();
+            tap.feed(&[], 2);
+        }
+        switch.stop();
+        tap.feed(&[0.9; 10], 2);
+        assert_eq!(all(&mut reel).0.len(), MARKS);
+        tap.feed(&[0.9; 10], 2);
+        let session = switch.start();
+        tap.feed(&[0.1, 0.2], 2);
+        let start = Piece::Start {
+            session,
+            channels: 2,
+        };
+        assert_eq!(all(&mut reel).0, [Piece::Stop, start, Piece::Sound]);
+    }
+
+    #[test]
     fn another_channel_count_and_another_recording_start_anew() {
         let (mut tap, mut reel, mut switch) = tape(1024);
         let first = switch.start();
@@ -332,6 +405,11 @@ mod tests {
         let writer = std::thread::spawn(move || {
             let mut next = 0_u16;
             for round in 0..200 {
+                // On a busy machine the reader may not come by for long. A recording nobody could
+                // be told of has no place on the tape, so wait for room for its marks.
+                while tap.marks.slots() < 8 {
+                    std::thread::yield_now();
+                }
                 switch.start();
                 for _ in 0..3 {
                     let channels = 1 + round % 2;
