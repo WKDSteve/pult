@@ -46,7 +46,10 @@ return {
       note = "the mark and the names of the strips are not translated",
     },
     { tap = "#buses .strip button", note = "a finger taps a bus button" },
-    { expect = "document.querySelector('#buses .strip').isConnected", note = "the tap hits the button and the page lives" },
+    {
+      expect = "document.querySelector('#buses .strip').isConnected",
+      note = "the tap hits the button and the page lives",
+    },
   },
   judge = { "the buttons read as buttons and sit clear of each other at 390 px" },
   manual = { "on a real phone the neighbour is not hit and a slider is dragged without a slip" },
