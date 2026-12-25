@@ -181,6 +181,7 @@ impl Running {
             Command::Multiband(bus, change) => self.multiband(*bus, *change),
             Command::BusDelay(bus, ms) => self.bus_delay(*bus, *ms),
             Command::Strip(input, change) => self.strip(*input, *change),
+            Command::Dynamics(input, change) => self.own_value(*input, *change),
             Command::Duck(input, change) => self.duck(*input, *change),
             Command::Sidechain(input, change) => self.sidechain(*input, *change),
             Command::Deess(input, change) => self.deess(*input, *change),
@@ -832,6 +833,7 @@ impl Running {
         let amount = check_amount(what, amount)?;
         let controls = &self.inputs[index].controls;
         let spec = &mut self.spec.inputs[index];
+        let replaced = spec.own.give_back(gate);
         if gate {
             controls.gate.set_simple(amount);
             spec.gate = amount;
@@ -840,10 +842,38 @@ impl Running {
             spec.comp = amount;
         }
         Ok(vec![format!(
-            "{}: {what} {}",
+            "{}: {what} {}{replaced}",
             self.target_label(Target::Input(index)),
             knob(amount)
         )])
+    }
+
+    /// Sets one value of the gate or the compressor of `input` beside the knob: it has own values
+    /// from then on, and is switched on, until its knob turns.
+    ///
+    /// # Errors
+    ///
+    /// A message when there is no such input or the value is out of its range.
+    pub fn own_value(
+        &mut self,
+        input: usize,
+        change: pult_core::own_values::DynamicsChange,
+    ) -> Result<Vec<String>, String> {
+        let Some(running) = self.inputs.get(input) else {
+            return Err(format!("there is no input {}", input + 1));
+        };
+        let change = change.checked()?;
+        let spec = &mut self.spec.inputs[input];
+        spec.own.apply(change, spec.gate, spec.comp);
+        // Only its own part: the other one goes on as it is.
+        if change.param.is_gate() {
+            running.controls.gate.set_from(spec.gate, spec.own.gate);
+        } else {
+            let compressor = &running.controls.compressor;
+            compressor.set_from(spec.comp, spec.own.comp);
+        }
+        let label = self.target_label(Target::Input(input));
+        Ok(vec![format!("{label}: {}", change.said())])
     }
 
     /// Changes one setting of the multiband compressor of `bus`.
@@ -1116,11 +1146,7 @@ impl Running {
                 spec.pan,
                 buses.join(", ")
             );
-            for (what, amount) in [("gate", spec.gate), ("comp", spec.comp)] {
-                if amount > 0.0 {
-                    let _ = write!(line, "  {what} {}", knob(amount));
-                }
-            }
+            line.push_str(&spec.own.summary(spec.gate, spec.comp));
             line.push_str(&strip_summary(&spec.strip));
             line.push_str(&eq_summary(spec.eq_on, &spec.eq));
             if spec.eq_pre {
@@ -1203,10 +1229,12 @@ fn scene_dynamics(change: &SceneInput, controls: &InputControls, spec: &mut Inpu
     if let Some(amount) = change.gate {
         controls.gate.set_simple(amount);
         spec.gate = amount;
+        spec.own.give_back(true);
     }
     if let Some(amount) = change.comp {
         controls.compressor.set_simple(amount);
         spec.comp = amount;
+        spec.own.give_back(false);
     }
 }
 

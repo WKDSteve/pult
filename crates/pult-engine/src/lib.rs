@@ -358,6 +358,8 @@ pub struct InputSpec {
     pub gain_db: f32,
     /// -1 (left) to 1 (right).
     pub pan: f32,
+    /// The own values of its gate and compressor, where one was set beside the knob.
+    pub own: pult_core::own_values::OwnDynamics,
     /// Its gate as one knob, 0 (off) to 10.
     pub gate: f32,
     /// Its compressor as one knob, 0 (off) to 10.
@@ -453,6 +455,7 @@ impl InputSpec {
             latency_ms: None,
             gain_db,
             pan: 0.0,
+            own: pult_core::own_values::OwnDynamics::default(),
             gate: 0.0,
             comp: 0.0,
             muted: false,
@@ -791,6 +794,9 @@ impl RouteSpec {
                 pult_core::sidechain::check_key(index, sidechain.key, self.inputs.len())
             });
             if let Err(why) = sidechain {
+                return invalid(format!("input \"{}\": {why}", input.device));
+            }
+            if let Err(why) = input.own.checked() {
                 return invalid(format!("input \"{}\": {why}", input.device));
             }
             if let Err(why) = input.deess.checked() {
@@ -1876,8 +1882,8 @@ fn make_rings(
         .gain
         .store(db_to_linear(rings.spec.input_gain_db(place)));
     controls.pan.store(input.pan);
-    controls.gate.set_simple(input.gate);
-    controls.compressor.set_simple(input.comp);
+    controls.gate.set_from(input.gate, input.own.gate);
+    controls.compressor.set_from(input.comp, input.own.comp);
     controls.strip.set_all(input.strip);
     controls.eq.set_all(input.eq_on, &input.eq);
     controls.eq_pre.store(input.eq_pre, Ordering::Relaxed);

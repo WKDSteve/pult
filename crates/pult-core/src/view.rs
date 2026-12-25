@@ -125,6 +125,8 @@ pub struct InputView {
     pub gate: f32,
     /// Its compressor as one knob, 0 (off) to 10: the higher, the more even and the louder.
     pub comp: f32,
+    /// The own values of its gate and compressor, where one was set beside the knob.
+    pub own: crate::own_values::OwnDynamics,
     /// Takes part in the automixer.
     pub automix: bool,
     /// Its priority in the automixer in dB.
@@ -582,6 +584,13 @@ pub enum Action {
         /// What to set.
         change: crate::sidechain::SidechainChange,
     },
+    /// Sets one value of the gate or the compressor of an input beside the knob.
+    InputDynamics {
+        /// Input index.
+        input: usize,
+        /// The new value.
+        change: crate::own_values::DynamicsChange,
+    },
     /// Changes one setting of the ducker of an input.
     InputDuck {
         /// Input index.
@@ -841,6 +850,7 @@ fn demo_input(
         pan: 0.0,
         gate: 0.0,
         comp: 0.0,
+        own: crate::own_values::OwnDynamics::default(),
         automix: false,
         automix_weight_db: 0.0,
         automix_gain_db: 0.0,
@@ -1321,12 +1331,24 @@ impl FakeDesk {
     fn set_knob(&mut self, input: usize, what: &str, amount: f32) -> Reply {
         let amount = check_amount(what, amount)?;
         let strip = self.input_mut(input)?;
+        let replaced = strip.own.give_back(what == "gate");
         if what == "gate" {
             strip.gate = amount;
         } else {
             strip.comp = amount;
         }
-        Ok(vec![format!("[{}] {what} {amount:.1}", input + 1)])
+        Ok(vec![format!(
+            "[{}] {what} {amount:.1}{replaced}",
+            input + 1
+        )])
+    }
+
+    /// One value of the gate or the compressor of `input` beside the knob.
+    fn set_dynamics(&mut self, input: usize, change: crate::own_values::DynamicsChange) -> Reply {
+        let change = change.checked()?;
+        let strip = self.input_mut(input)?;
+        strip.own.apply(change, strip.gate, strip.comp);
+        Ok(vec![format!("[{}] {}", input + 1, change.said())])
     }
 
     /// Switches a bus's equalizer.
@@ -1556,6 +1578,7 @@ impl Desk for FakeDesk {
             Action::InputAutomix { input, on } => self.set_automix(input, Some(on), None),
             Action::InputAutomixWeight { input, db } => self.set_automix(input, None, Some(db)),
             Action::InputStrip { input, change } => self.set_strip(input, change),
+            Action::InputDynamics { input, change } => self.set_dynamics(input, change),
             Action::InputDuck { input, change } => self.set_duck(input, change),
             Action::InputSidechain { input, change } => self.set_sidechain(input, change),
             Action::InputDeess { input, change } => self.set_deess(input, change),
@@ -1807,6 +1830,14 @@ mod tests {
         );
         let view = mixer.view();
         assert_eq!((view.inputs[0].gate, view.inputs[0].comp), (3.0, 0.0));
+        // One value beside the knob, until the knob turns again and says so.
+        let change = crate::own_values::DynamicsParam::GateHold.change(300.0);
+        let own = Action::InputDynamics { input: 0, change };
+        assert_eq!(mixer.act(own), Ok(vec!["[1] gate hold 300 ms".to_owned()]));
+        assert_eq!(mixer.view().inputs[0].own.gate_at(3.0).hold_ms, 300.0);
+        let said = mixer.act(gate(3.0)).expect("the knob");
+        assert_eq!(said, ["[1] gate 3.0 (replaces its own values)"]);
+        assert!(!mixer.view().inputs[0].own.has(true));
     }
 
     #[test]

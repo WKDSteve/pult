@@ -131,6 +131,10 @@ Der ganze Zustand als JSON. `503 not_ready`, bis der Besitzer der Route das erst
   (gut 1 ms). Ein pult, das die drei noch nicht kennt, lässt sie weg: 0, leer und `null`.
 - `gate` und `comp` sind die Regler von Gate und Kompressor des Eingangs, 0 (aus) bis 10. Ein pult, das beides noch nicht
   kennt, lässt die Felder weg; sie lesen sich dann als 0.
+- `own` sind die eigenen Werte neben diesen Reglern: `{"gate": null, "comp": null}`, solange die Regler alles sagen, sonst
+  je Teil alle seine Werte (`threshold_db`, `range_db`, `attack_ms`, `hold_ms`, `release_ms` bzw. `threshold_db`, `ratio`,
+  `attack_ms`, `release_ms`, `makeup_db`). Dann gelten sie, und `gate` bzw. `comp` nennt nur noch, wo der Regler zuletzt
+  stand. Wer den Regler setzt, löscht sie. Fehlt das Feld (älteres pult), gibt es keine.
 - `scenes` sind die Szenen des Profils in dessen Reihenfolge.
 - `recall_safe` an Eingang, Bus und VCA: Szenen lassen ihn aus. Fehlt das Feld (älteres pult), liest es sich als `false`.
 - `vcas` sind die VCA-Gruppen des Profils: `inputs` zählt ab 1 wie in den Adressen, `buses` nennt Namen. `gain_db` und
@@ -177,6 +181,11 @@ Eine Operation als JSON-Objekt, `Content-Type: application/json`. Unbekannte Fel
 | `input/<n>/safe`, `bus/<name>/safe`, `vca/<name>/safe` | `true` oder `false`: recall-safe, Szenen lassen ihn aus |
 | `input/<n>/pan` | Zahl, -1 bis 1 |
 | `input/<n>/gate`, `input/<n>/comp` | Zahl, 0 (aus) bis 10; außerhalb wird abgelehnt |
+| `input/<n>/gate/threshold`, `…/gate/range` | Zahl, -80 bis 0 dB: Einzelwert neben dem Regler |
+| `input/<n>/gate/attack`, `…/gate/hold`, `…/gate/release` | Zahl, 0,1 bis 100, 0 bis 2000 und 5 bis 4000 ms |
+| `input/<n>/comp/threshold`, `…/comp/makeup` | Zahl, -60 bis 0 und 0 bis 24 dB |
+| `input/<n>/comp/ratio` | Zahl, 1 bis 20 |
+| `input/<n>/comp/attack`, `…/comp/release` | Zahl, 0,1 bis 200 und 5 bis 4000 ms |
 | `input/<n>/mute`, `input/<n>/solo`, `bus/<name>/mute`, `bus/<name>/eq`, `bus/<name>/limit` | `true` oder `false` |
 | `bus/<name>/limit/ceiling` | Zahl, -20 bis 0 dB |
 | `bus/<name>/limit/lookahead` | Zahl, 0 bis 5 ms |

@@ -202,6 +202,7 @@ gain_db = 0                # optional, -96 bis 24
 pan = 0                    # optional, -1 links bis 1 rechts
 gate = 0                   # optional, 0 (aus) bis 10: unter einem Pegel still
 comp = 0                   # optional, 0 (aus) bis 10: gleichmäßiger und lauter
+# gate_threshold_db = -40  # optional: Einzelwerte von Gate und Kompressor neben dem Regler (siehe unten)
 mute = false               # optional
 ```
 
@@ -229,6 +230,23 @@ pult run --profile meinprofil.toml --log abend.csv
   Zum Einstellen der Schwelle: Das Eingangs-Meter zeigt in der Stellung PRE, was ankommt, vor Gate und Kompressor, an
   den Samples des Geräts und auch dann, wenn der Eingang auf keinen Bus geroutet ist; in der Stellung POST, was in den
   Mix geht. Im Fenster sitzen beide als kleine Regler **GATE** und **COMP** im Kanalzug.
+- **Einzelwerte von Gate und Kompressor:** Wem der eine Regler nicht reicht, der stellt jeden Wert für sich:
+
+  | Wert | Gate | Kompressor |
+  |---|---|---|
+  | Schwelle | `threshold` -80 bis 0 dB | `threshold` -60 bis 0 dB |
+  | wie stark | `range` -80 (ganz zu) bis 0 dB | `ratio` 1 bis 20 |
+  | Anstieg | `attack` 0,1 bis 100 ms | `attack` 0,1 bis 200 ms |
+  | Halten | `hold` 0 bis 2000 ms, wirkt ab 25 | |
+  | Abfall | `release` 5 bis 4000 ms | `release` 5 bis 4000 ms |
+  | Pegel danach | | `makeup` 0 bis 24 dB |
+
+  Zum Beispiel `gate 2 threshold -40` oder `comp 2 ratio 4`. Ab dann gelten für diesen Teil **eigene Werte**: die
+  übrigen bleiben, wo der Regler sie hatte, und ein Teil, der aus war, geht damit an. Der nächste Dreh am Regler (auch
+  `off`) ersetzt sie alle und meldet das (`replaces its own values`). Im Profil heißen sie `gate_threshold_db`,
+  `gate_range_db`, `gate_attack_ms`, `gate_hold_ms`, `gate_release_ms`, `comp_threshold_db`, `comp_ratio`,
+  `comp_attack_ms`, `comp_release_ms` und `comp_makeup_db`; was dort fehlt, kommt vom Regler, `save` schreibt alle. Eine
+  Änderung im laufenden Ton gleitet, damit sie nicht knackt.
 - **Automixer:** Eingänge mit `automix = true` im Profil teilen sich eine Verstärkung, wie beim Automixer von Dan
   Dugan: Jedes dieser Mikrofone bekommt den Anteil an der gesamten Leistung, der seiner ist. Wer spricht, ist offen (um
   0 dB), die anderen sind weit unten; sprechen zwei, liegt jeder um -3 dB; ist es still, teilen sich alle gleich, und der
@@ -566,6 +584,7 @@ Unter der Statuszeile steht eine Eingabezeile (`> `). Dort nimmt pult Befehle an
 | `solo <Eingang>`, `unsolo <Eingang>` | nur die Eingänge mit Solo hören, Solo wieder lösen. Es wird nicht gespeichert |
 | `pan <Eingang> <-1..1> [over <ms>]` | Panorama (Mono-Eingang) bzw. Balance (Stereo-Eingang) |
 | `gate <Eingang> <0..10>`, `comp <Eingang> <0..10>` | Gate bzw. Kompressor eines Eingangs einstellen (siehe 5.); `0` oder `off` schaltet aus |
+| `gate <Eingang> threshold\|range\|attack\|hold\|release <Wert>`, `comp <Eingang> threshold\|ratio\|attack\|release\|makeup <Wert>` | ein Einzelwert neben dem Regler (siehe 5.), bis der Regler wieder gedreht wird |
 | `eq <Bus> on`, `eq <Bus> off` | den EQ eines Busses ein- oder ausschalten; die Bänder bleiben eingestellt |
 | `eq <Bus> <Band> gain <dB>`, `… freq <Hz>`, `… q <Breite>`, `… kind low\|bell\|high` | eine Einstellung eines der vier Bänder (siehe 5.), zum Beispiel `eq A1 2 gain 6` |
 | `route <Eingang> <Bus>`, `unroute <Eingang> <Bus>` | einen Eingang zusätzlich auf einen Bus legen, von ihm nehmen; der letzte Bus eines Eingangs bleibt (dafür `mute`) |

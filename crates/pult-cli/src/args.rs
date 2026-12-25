@@ -66,6 +66,8 @@ USAGE:
     pult solo <INPUT>       pult unsolo <INPUT>
     pult pan <INPUT> <-1..1> [over <MS>]
     pult gate <INPUT> <0..10|off>   pult comp <INPUT> <0..10|off>
+    pult gate <INPUT> threshold|range|attack|hold|release <VALUE>
+    pult comp <INPUT> threshold|ratio|attack|release|makeup <VALUE>
     pult eq <BUS> on|off    pult eq <BUS> <BAND> gain|freq|q|kind <VALUE>
     pult limit <BUS> on|off    pult limit <BUS> <DB>    pult limit <BUS> look <MS>
     pult route <INPUT> <BUS>      pult unroute <INPUT> <BUS>

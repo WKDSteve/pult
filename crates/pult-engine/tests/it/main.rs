@@ -26,6 +26,7 @@ mod loudness;
 mod mix_minus;
 mod monitor_bus;
 mod multiband;
+mod own_values;
 mod route_end;
 mod sends;
 mod sidechain;

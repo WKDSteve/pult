@@ -258,11 +258,7 @@ fn shown(state: &State) -> Vec<String> {
             input.pan,
             input.buses.join(", ")
         );
-        for (what, amount) in [("gate", input.gate), ("comp", input.comp)] {
-            if amount > 0.0 {
-                let _ = write!(line, "  {what} {amount:.1}");
-            }
-        }
+        line.push_str(&input.own.summary(input.gate, input.comp));
         line.push_str(&muted_words(input.muted, &input.muted_by));
         if input.solo {
             line.push_str("  solo");

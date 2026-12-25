@@ -7,6 +7,8 @@
 //! solo <input>           unsolo <input>
 //! pan <input> <-1..1>    pan (mono) or balance (stereo) of an input
 //! gate <input> <0..10>   keep an input quiet below a level; 0 or off switches it off
+//! gate <input> threshold|range|attack|hold|release <value>
+//!                        one value beside the knob, whose next turn replaces it
 //! comp <input> <0..10>   even out an input's level and make it louder; 0 or off switches it off
 //! polarity <input> on|off turn the polarity of an input over (phase is the same)
 //! hpf <input> <Hz>|off   its high-pass, 20 to 1000; lpf <input> <Hz>|off its low-pass, 1000 to
@@ -70,6 +72,7 @@ use crate::duck::DuckChange;
 use crate::eq::{BandChange, BandKind, EQ_BANDS};
 use crate::limiter::LimitChange;
 use crate::multiband::{BAND_WORDS, MultibandChange};
+use crate::own_values::{DynamicsChange, DynamicsParam};
 use crate::select::{SelectError, select};
 use crate::sidechain::SidechainChange;
 use crate::strip::{HPF_RANGE_HZ, LPF_RANGE_HZ, StripChange};
@@ -99,6 +102,8 @@ pub enum Command {
     Gate(usize, f32),
     /// Sets the compressor of an input by its one knob, 0 (off) to 10.
     Comp(usize, f32),
+    /// Sets one value of the gate or the compressor of an input beside the knob.
+    Dynamics(usize, DynamicsChange),
     /// Switches the equalizer of a bus on or off.
     Eq(usize, bool),
     /// Changes one setting of one band (second index, from 0) of the equalizer of a bus.
@@ -183,7 +188,11 @@ mute <target>        mute an input or bus; unmute <target> undoes it
 solo <input>         hear only the soloed inputs; unsolo <input> undoes it
 pan <input> <-1..1>  pan a mono input, balance a stereo one
 gate <input> <0..10> keep an input quiet below a level (gate 2 3); gate 2 off undoes it
+gate <input> threshold|range <dB>, gate <input> attack|hold|release <ms>
+                     one value of the gate beside the knob; the next turn of the knob replaces it
 comp <input> <0..10> even out an input's level and make it louder; comp 2 off undoes it
+comp <input> threshold|makeup <dB>, comp <input> ratio <n>, comp <input> attack|release <ms>
+                     one value of the compressor beside the knob, as with the gate
 comp <bus> <0..10>   the bus compressor on the sum (comp A1 3); comp <bus> mix <0..100> blends
                      in the dry sum, comp <bus> hpf <20..500> keeps the bass from pumping
 polarity <input> on|off
@@ -337,6 +346,9 @@ pub fn parse<S: AsRef<str>>(
         }
         "gate" | "comp" | "compressor" => {
             let gate = keyword.eq_ignore_ascii_case("gate");
+            if let Some(command) = single_value(gate, rest, names) {
+                return command;
+            }
             let usage = if gate {
                 "gate <input> <0..10|off>"
             } else {
@@ -551,6 +563,37 @@ fn sidechain<S: AsRef<str>>(rest: &[&str], names: Names<'_, S>) -> Result<Comman
         return Ok(Command::Sidechain(input, SidechainChange::Key(0)));
     }
     error(usage)
+}
+
+/// `gate <input> threshold <dB>` and its like: one value of a gate or a compressor beside the
+/// knob. `None` when it is no such line, or its words before the number are an input themselves
+/// (one called `Kick Attack`), whose knob is meant then.
+fn single_value<S: AsRef<str>>(
+    gate: bool,
+    rest: &[&str],
+    names: Names<'_, S>,
+) -> Option<Result<Command, ParseError>> {
+    let [input @ .., word, value] = rest else {
+        return None;
+    };
+    let param = DynamicsParam::from_word(gate, word)?;
+    if input.is_empty() || target(&rest[..rest.len() - 1].join(" "), names).is_ok() {
+        return None;
+    }
+    Some(
+        match (value.parse::<f32>(), target(&input.join(" "), names)) {
+            (Ok(number), Ok(Target::Input(index))) if number.is_finite() => {
+                Ok(Command::Dynamics(index, param.change(number)))
+            }
+            (_, Err(why)) => Err(why),
+            (_, Ok(Target::Bus(_))) => error(format!(
+                "{} {} works on inputs only",
+                param.owner(),
+                param.word()
+            )),
+            _ => error(format!("\"{value}\" is not a number")),
+        },
+    )
 }
 
 /// `duck <input> by <key>`, `duck <input> off` or `duck <input> <setting> <value>` with the
@@ -1236,6 +1279,31 @@ mod tests {
         assert!(bad("sidechain 1 hpf high").contains("not a number"));
         assert!(bad("sidechain 1").contains("usage: sidechain"));
         assert!(bad("sidechain").contains("usage: sidechain"));
+    }
+
+    #[test]
+    fn a_single_value_is_set_beside_the_knob() {
+        for param in DynamicsParam::all() {
+            let value = param.range().1;
+            let line = format!("{} 2 {} {value}", param.owner(), param.word());
+            assert_eq!(ok(&line), Command::Dynamics(1, param.change(value)));
+        }
+        assert_eq!(
+            ok("COMPRESSOR spotify Ratio 4"),
+            Command::Dynamics(2, DynamicsParam::CompRatio.change(4.0))
+        );
+        assert!(bad("gate A1 threshold -30").contains("gate threshold works on inputs only"));
+        assert!(bad("comp B2 attack 5").contains("comp attack works on inputs only"));
+        assert!(bad("gate 2 threshold low").contains("\"low\" is not a number"));
+        assert!(bad("gate 9 threshold -30").contains("no input 9"));
+        // A gate has no ratio: that word is part of a name then, which no input has.
+        assert!(bad("gate 2 ratio 4").contains("2 ratio"));
+        // An input that is called like a value keeps its knob.
+        let inputs = ["Kick Attack", "Kick"];
+        assert_eq!(
+            parse("gate kick attack 3", &inputs, &BUSES, &NO_LABELS[..0]),
+            Ok(Command::Gate(0, 3.0))
+        );
     }
 
     #[test]
