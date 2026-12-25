@@ -2442,6 +2442,37 @@ mod tests {
         );
     }
 
+    /// Supervises `running` until `there` holds and returns what changed up to then. A machine under
+    /// load opens a device late, so the bound is far beyond what it takes: it only ends a test
+    /// whose route never gets there.
+    fn supervise_until(running: &mut Running, there: impl Fn(&Running) -> bool) -> Vec<Change> {
+        let end = Instant::now() + Duration::from_secs(60);
+        let mut told = Vec::new();
+        loop {
+            told.extend(running.supervise());
+            if there(running) {
+                return told;
+            }
+            assert!(Instant::now() < end, "never got there: {told:?}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn supervise_until_waits_for_the_state_and_keeps_what_was_told() {
+        let spec = route(vec![InputSpec::new("in", 0.0, vec![0])], 1);
+        let offline = Offline::new(&spec, 48_000, 2).expect("the route builds");
+        let mut running = offline.into_running();
+        let looks = std::cell::Cell::new(0);
+        running.untold = vec![Change::Back { label: "A1".into() }];
+        let told = supervise_until(&mut running, |_| {
+            looks.set(looks.get() + 1);
+            looks.get() == 3
+        });
+        assert_eq!(looks.get(), 3);
+        assert_eq!(told, [Change::Back { label: "A1".into() }]);
+    }
+
     /// With real streams: a bus whose own device is not there starts on its backup, says so, and
     /// goes to its own one when that comes. Plays silence on the two outputs a measuring run may
     /// use.
@@ -2464,12 +2495,11 @@ mod tests {
         assert!(running.buses[0].present && running.slots[1].on_backup);
         // A device that is found from now on: for the route, its own one is plugged in.
         running.slots[1].wanted = "Voicemeeter In 4".into();
-        let end = Instant::now() + slot::PROOF + Duration::from_secs(3);
-        let mut told = Vec::new();
-        while told.is_empty() && Instant::now() < end {
-            told = running.supervise();
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        let asked = Instant::now();
+        let told = supervise_until(&mut running, |running| {
+            running.buses[0].present && !running.slots[1].on_backup
+        });
+        assert!(asked.elapsed() >= slot::PROOF, "it proved itself first");
         assert!(matches!(told[..], [Change::Back { .. }]), "{told:?}");
         assert!(running.buses[0].device.contains("In 4"));
         assert!(running.buses[0].present && !running.slots[1].on_backup);
@@ -2490,28 +2520,22 @@ mod tests {
         spec.buses[0].device = "Voicemeeter In 4".into();
         spec.buses[0].backup = Some("Voicemeeter In 5".into());
         let mut running = start(&spec).expect("the route starts");
-        let mut told = Vec::new();
-        let mut run = |running: &mut Running, time: Duration| {
-            let end = Instant::now() + time;
-            while Instant::now() < end {
-                for change in running.supervise() {
-                    println!("{change}");
-                    told.push(change);
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            std::mem::take(&mut told)
-        };
-        run(&mut running, Duration::from_secs(1));
+        std::thread::sleep(Duration::from_secs(1));
+        running.supervise();
+        assert!(running.buses[0].present && !running.slots[1].on_backup);
         running.slots[1].lose();
-        let lost = run(&mut running, Duration::from_secs(1));
+        let lost = supervise_until(&mut running, |running| {
+            running.buses[0].present && running.slots[1].on_backup
+        });
         assert!(
             matches!(lost[..], [Change::Lost { .. }, Change::Backup { .. }]),
             "{lost:?}"
         );
         assert!(running.buses[0].present);
         assert!(running.buses[0].device.contains("In 5"));
-        let back = run(&mut running, slot::PROOF + Duration::from_secs(2));
+        let back = supervise_until(&mut running, |running| {
+            running.buses[0].present && !running.slots[1].on_backup
+        });
         assert!(matches!(back[..], [Change::Back { .. }]), "{back:?}");
         assert!(running.buses[0].device.contains("In 4"));
         assert_eq!(running.buses[0].outages, 1);
