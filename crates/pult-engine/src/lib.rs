@@ -1169,6 +1169,13 @@ impl Running {
         leave_buses(&self.buses);
     }
 
+    /// The own device of the bus `bus` while the bus plays on its backup; `None` on its own.
+    #[must_use]
+    pub fn backup_for(&self, bus: usize) -> Option<&str> {
+        let slot = self.slots.get(self.inputs.len() + bus)?;
+        slot.on_backup.then_some(slot.own_name.as_str())
+    }
+
     /// Glitches the devices reported (buffer under- or overruns inside the audio system).
     #[must_use]
     pub fn xruns(&self) -> u64 {
@@ -2459,6 +2466,41 @@ mod tests {
     }
 
     #[test]
+    fn a_bus_on_its_backup_is_shown_as_one_and_only_that_bus() {
+        use pult_core::view::Desk as _;
+        let spec = route(vec![InputSpec::new("in", 0.0, vec![0, 1])], 2);
+        let mut running = Offline::new(&spec, 48_000, 2)
+            .expect("the route builds")
+            .into_running();
+        let slot = |role, name: &str| {
+            let (mixer, _handle) = Mixer::new(Vec::new(), 2);
+            Slot::new(role, name, Feed::Bus(Box::new(mixer)), Instant::now())
+        };
+        // As a route has them: the inputs first, then the buses. Nothing is opened (no host).
+        running.slots = vec![
+            slot(Role::Input, "in"),
+            slot(Role::Output, "Focusrite"),
+            slot(Role::Output, "out 2"),
+        ];
+        running.slots[1].on_backup = true;
+        assert_eq!(running.backup_for(0), Some("Focusrite"));
+        assert_eq!(running.backup_for(1), None);
+        assert_eq!(running.backup_for(2), None, "no such bus");
+        let shown = running
+            .apply(&pult_core::control::Command::Show)
+            .expect("show")
+            .join("\n");
+        assert!(
+            shown.contains("A1 out 1 (backup for Focusrite)  gain"),
+            "{shown}"
+        );
+        assert!(shown.contains("A2 out 2  gain"), "{shown}");
+        let view = crate::desk::EngineDesk::new(running, None).view();
+        assert_eq!(view.buses[0].backup_for.as_deref(), Some("Focusrite"));
+        assert_eq!(view.buses[1].backup_for, None);
+    }
+
+    #[test]
     fn supervise_until_waits_for_the_state_and_keeps_what_was_told() {
         let spec = route(vec![InputSpec::new("in", 0.0, vec![0])], 1);
         let offline = Offline::new(&spec, 48_000, 2).expect("the route builds");
@@ -2493,6 +2535,7 @@ mod tests {
         std::thread::sleep(Duration::from_secs(2));
         assert_eq!(running.supervise(), [], "it plays on without a word");
         assert!(running.buses[0].present && running.slots[1].on_backup);
+        assert_eq!(running.backup_for(0), Some("no such device"));
         // A device that is found from now on: for the route, its own one is plugged in.
         running.slots[1].wanted = "Voicemeeter In 4".into();
         let asked = Instant::now();
@@ -2503,6 +2546,7 @@ mod tests {
         assert!(matches!(told[..], [Change::Back { .. }]), "{told:?}");
         assert!(running.buses[0].device.contains("In 4"));
         assert!(running.buses[0].present && !running.slots[1].on_backup);
+        assert_eq!(running.backup_for(0), None);
         assert_eq!(running.buses[0].outages, 0, "nothing was lost");
     }
 

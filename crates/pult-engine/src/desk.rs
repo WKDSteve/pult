@@ -416,6 +416,7 @@ impl Desk for EngineDesk {
                 name: bus.name.clone(),
                 label: spec.label.clone(),
                 device: bus.device.clone(),
+                backup_for: running.backup_for(index).map(str::to_owned),
                 sample_rate: bus.sample_rate,
                 gain_db: spec.gain_db,
                 muted: spec.muted,

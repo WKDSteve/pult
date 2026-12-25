@@ -21,6 +21,7 @@ impl Desk for Demo {
     fn view(&mut self) -> MixerView {
         let mut view = self.0.view();
         view.inputs[2].label = Some(HOSTILE.to_owned());
+        view.buses[1].backup_for = Some("Focusrite".to_owned());
         view
     }
 

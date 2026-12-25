@@ -266,7 +266,13 @@ fn shown(state: &State) -> Vec<String> {
         lines.push(line);
     }
     for bus in &state.buses {
-        let mut line = format!("{} {}  gain {:.1} dB", bus.name, bus.device, bus.gain_db);
+        let mut line = format!(
+            "{} {}{}  gain {:.1} dB",
+            bus.name,
+            bus.device,
+            pult_core::view::backup_words(bus.backup_for.as_deref()),
+            bus.gain_db
+        );
         // A run older than equalizers names no bands: nothing to say of them.
         if !bus.eq.is_empty() {
             line.push_str(&pult_core::view::eq_summary(bus.eq_on, &bus.eq));
@@ -340,6 +346,25 @@ mod tests {
         assert!(
             lines.contains(&"vca Musik  gain 0.0 dB  over [1], [3], A2  muted".to_owned()),
             "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn show_says_that_a_bus_plays_on_its_backup() {
+        let mut view = FakeDesk::new().view();
+        view.buses[0].device = "Realtek".into();
+        view.buses[0].backup_for = Some("Focusrite".into());
+        let lines = shown(&State::new(&view, Vec::new()));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("A1 Realtek (backup for Focusrite)  gain ")),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .all(|line| !line.starts_with("A2 ") || !line.contains("backup"))
         );
     }
 

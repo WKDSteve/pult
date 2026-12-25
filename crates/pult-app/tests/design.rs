@@ -166,6 +166,7 @@ fn showcase_buses(t: f64) -> Vec<BusView> {
             name: name.to_owned(),
             label: None,
             device: device.to_owned(),
+            backup_for: None,
             sample_rate: 48_000,
             gain_db,
             muted: false,
@@ -385,6 +386,49 @@ fn console_shot(tab: Tab, name: &str) {
 )]
 fn console_overview() {
     console_shot(Tab::Console, "console_overview");
+}
+
+/// The window on `tab` while A1 plays on its backup.
+fn backup_harness(tab: Tab) -> Harness<'static> {
+    let mut view = showcase(START);
+    view.buses[0].device = "Realtek Speakers".into();
+    view.buses[0].backup_for = Some("Scarlett 2i2".to_owned());
+    let mut state = ConsoleState::default();
+    state.tab = tab;
+    let mut harness = Harness::builder()
+        .with_size(vec2(1280.0, 760.0))
+        .with_pixels_per_point(1.5)
+        .build_ui(move |ui| {
+            Theme::current().apply(ui.ctx());
+            let _ = console::show(ui, &view, &mut state, START);
+        });
+    harness.run_steps(4);
+    harness
+}
+
+/// A bus on its backup says so in words in its strip, for as long as it plays there.
+#[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "the pictures are of Windows: its fonts, its renderer"
+)]
+fn console_backup() {
+    let _turn = one_render_at_a_time();
+    let mut harness = backup_harness(Tab::Console);
+    assert_eq!(harness.get_all_by_label("ON BACKUP").count(), 1);
+    assert_eq!(harness.get_all_by_label("OUTPUT").count(), 2);
+    harness.snapshot("console_backup");
+}
+
+/// The same at the head of its column. That is painted, not a widget: only the picture shows it.
+#[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "the pictures are of Windows: its fonts, its renderer"
+)]
+fn matrix_backup() {
+    let _turn = one_render_at_a_time();
+    backup_harness(Tab::Matrix).snapshot("matrix_backup");
 }
 
 /// VCAs between the inputs and the buses: one is muted, and its members say so.

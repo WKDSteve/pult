@@ -273,6 +273,10 @@ pub struct BusState {
     pub label: Option<String>,
     /// The output device's full name.
     pub device: String,
+    /// The own device of the bus, while that is gone and `device` is its backup; left out while the
+    /// bus plays on its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup_for: Option<String>,
     /// Sample rate in Hz.
     pub sample_rate: u32,
     /// Gain in dB.
@@ -574,6 +578,7 @@ impl BusState {
             name: bus.name.clone(),
             label: bus.label.clone(),
             device: bus.device.clone(),
+            backup_for: bus.backup_for.clone(),
             sample_rate: bus.sample_rate,
             gain_db: bus.gain_db,
             muted: bus.muted,
@@ -1687,6 +1692,19 @@ mod tests {
             refused(r#"{"op":"set","address":"matrix/1/A1","value":true,"ramp_ms":100}"#)
                 .contains("can ramp")
         );
+    }
+
+    #[test]
+    fn a_bus_on_its_backup_names_its_own_device_and_one_on_its_own_says_nothing() {
+        let mut view = view();
+        view.buses[0].backup_for = Some("Focusrite".into());
+        let state = State::new(&view, Vec::new());
+        let json = serde_json::to_value(&state).expect("to JSON");
+        assert_eq!(json["buses"][0]["backup_for"], "Focusrite");
+        assert!(json["buses"][1].get("backup_for").is_none());
+        let read: State = serde_json::from_value(json).expect("from JSON");
+        assert_eq!(read.buses[0].backup_for.as_deref(), Some("Focusrite"));
+        assert_eq!(read.buses[1].backup_for, None);
     }
 
     #[test]

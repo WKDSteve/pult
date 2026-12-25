@@ -519,12 +519,23 @@ try {
     ...bare,
     inputs: [{ number: 1, name: longName, label: null, present: true, buses: [longName], peak_db: null,
       gain_db: 0, muted: false }],
-    buses: [{ name: "A1", label: longName, device: longName, present: true, peak_db: null, gain_db: 0,
-      muted: false, eq_on: false, limit_on: false }],
+    buses: [{ name: "A1", label: longName, device: longName, backup_for: longName, present: true, peak_db: null,
+      gain_db: 0, muted: false, eq_on: false, limit_on: false },
+    { name: "A2", label: null, device: "Realtek", backup_for: "Focusrite", present: true, peak_db: null, gain_db: 0,
+      muted: false, muted_by: ["Band"], eq_on: false, limit_on: false },
+    { name: "A3", label: null, device: "Own", present: true, peak_db: null, gain_db: 0, muted: false, eq_on: false,
+      limit_on: false }],
   });
   await page.locator("#inputs .strip").first().waitFor();
   check("a pult without VCAs shows no section for them", await page.locator("#vcas-section").isHidden());
   check("a strip with nothing to say hides the empty text", await page.locator("#inputs-empty").isHidden());
+  const details = await page.locator("#buses .strip .detail").allTextContents();
+  check("a bus on its backup says so and names its own device",
+    details[0] === `${longName} (backup for ${longName})`, details[0]);
+  check("also while a VCA mutes it, and the mute button names only the VCA",
+    details[1] === "Muted by VCA Band (backup for Focusrite)" &&
+    (await page.locator("#buses .strip").nth(1).locator('[title="Muted by VCA Band"]').count()) === 1, details[1]);
+  check("a bus on its own device says nothing of a backup", details[2] === "Own", details[2]);
   check("long names of a device and a bus wrap", await page.evaluate(
     () => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
   await page.unroute("**/api/pult/stream");

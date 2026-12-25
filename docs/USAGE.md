@@ -128,6 +128,8 @@ Verschwindet ein Gerät während des Laufs (USB gezogen, in Windows deaktiviert,
 - Ist das Gerät wieder da, spielt pult darauf erst drei Sekunden lang Stille. Läuft das ohne Fehler durch, blendet der Bus
   auf dem Ersatz aus und auf dem eigenen Gerät wieder ein. So springt er nicht hin und her, wenn das Gerät nach dem
   Ruhezustand noch einmal verschwindet. Beim Wechsel ist der Bus kurz still.
+- Solange der Bus auf dem Ersatz spielt, steht es da: `ON BACKUP` am Bus im Fenster (in der Matrix `BACKUP`), „(backup for …)“ mit
+  dem Namen des eigenen Geräts auf der Fernseite und in der Zeile des Busses bei `pult show`.
 - Das Ersatzgerät darf eine andere Kanalzahl haben und unter Windows auch eine andere übliche Abtastrate, Windows rechnet
   dann um. Auf anderen Systemen muss das Gerät die Rate des Busses selbst anbieten.
 - Das Ersatzgerät darf nicht das Gerät eines Busses sein, auch nicht das eigene unter einem anderen Namensteil,

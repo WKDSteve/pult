@@ -474,8 +474,17 @@ impl<'v> Draw<'_, 'v> {
             return;
         };
         within(ui, rect, Layout::top_down(Align::Center), |ui| {
-            ui.label(RichText::new("OUTPUT").size(9.0).color(p.text_faint));
-            ui.add(Label::new(RichText::new(&bus.device).size(11.0).color(p.text_dim)).wrap());
+            // Said for as long as it lasts, and in words: the event of the change scrolls away.
+            let (caption, color) = match bus.backup_for {
+                Some(_) => ("ON BACKUP", p.text),
+                None => ("OUTPUT", p.text_faint),
+            };
+            ui.label(RichText::new(caption).size(9.0).color(color));
+            let device =
+                ui.add(Label::new(RichText::new(&bus.device).size(11.0).color(p.text_dim)).wrap());
+            if let Some(own) = &bus.backup_for {
+                device.on_hover_text(format!("plays here until {own} is back"));
+            }
         });
     }
 

@@ -256,6 +256,13 @@ impl HeldBack {
     }
 }
 
+/// What a line about a bus says while it plays on its backup, behind the name of that device; `own`
+/// is the bus's own device, which is gone. Nothing for a bus on its own device.
+#[must_use]
+pub fn backup_words(own: Option<&str>) -> String {
+    own.map_or_else(String::new, |own| format!(" (backup for {own})"))
+}
+
 /// One bus as its master strip shows it.
 #[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::struct_excessive_bools)] // Switches of a console, each on its own.
@@ -264,8 +271,10 @@ pub struct BusView {
     pub name: String,
     /// What the profile calls it (`Boxen`), if it does; [`BusView::shown_name`] picks.
     pub label: Option<String>,
-    /// The output device's full name.
+    /// The full name of the output device it plays on: its own, or its backup.
     pub device: String,
+    /// The bus's own device, while that is gone and the bus plays on its backup.
+    pub backup_for: Option<String>,
     /// Its sample rate in Hz.
     pub sample_rate: u32,
     /// Gain in dB.
@@ -963,6 +972,7 @@ impl FakeDesk {
             name: name.to_owned(),
             label: None,
             device: device.to_owned(),
+            backup_for: None,
             sample_rate,
             gain_db: 0.0,
             muted: false,

@@ -1141,6 +1141,17 @@ impl Running {
         })
     }
 
+    /// How the line of a bus begins: its name, the device it plays on, and its gain.
+    fn bus_start(&self, index: usize) -> String {
+        format!(
+            "{} {}{}  gain {:.1} dB",
+            self.buses[index].name,
+            self.buses[index].device,
+            pult_core::view::backup_words(self.backup_for(index)),
+            self.spec.buses[index].gain_db
+        )
+    }
+
     /// One line per input, bus and VCA with its settings.
     fn show(&self) -> Vec<String> {
         let mut lines = Vec::with_capacity(self.inputs.len() + self.buses.len());
@@ -1193,8 +1204,8 @@ impl Running {
             line.push_str(&vca::muted_words(spec.muted, &by));
             lines.push(line);
         }
-        for (index, (bus, spec)) in self.buses.iter().zip(&self.spec.buses).enumerate() {
-            let mut line = format!("{} {}  gain {:.1} dB", bus.name, bus.device, spec.gain_db);
+        for (index, spec) in self.spec.buses.iter().enumerate() {
+            let mut line = self.bus_start(index);
             if spec.comp > 0.0 {
                 let _ = write!(
                     line,

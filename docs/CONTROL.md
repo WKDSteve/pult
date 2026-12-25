@@ -107,6 +107,8 @@ Der ganze Zustand als JSON. `503 not_ready`, bis der Besitzer der Route das erst
   zehnmal pro Sekunde; `pult run` berichtet alle 200 ms.
 - `events` sind die letzten 32 Ereignisse; `seq` zählt hoch und zeigt, welche ein Client schon kennt. `type` ist `lost`,
   `back`, `refused` oder `slow`.
+- `backup_for` steht an einem Bus nur, solange er auf seinem Ersatzgerät spielt, und nennt sein eigenes Gerät; `device` ist dann
+  der Ersatz.
 - `gain_db`, `pan`, `muted` und `buses` nennen das Ziel. Läuft eine Rampe, folgt der Ton noch.
 - `eq` sind die vier Bänder des EQ eines Busses in ihrer Reihenfolge, `eq_on` sein Schalter. `kind` ist `low`, `bell`
   oder `high`. Ein pult, das noch keinen EQ kennt, lässt beides weg: `eq` liest sich dann als leer. Jedes Band trägt

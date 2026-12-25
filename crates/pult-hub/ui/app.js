@@ -633,9 +633,12 @@ function makeStrip(address, title, kind) {
       name.textContent = called;
       // Silent without its own mute: which VCA does it takes the line of the device, so no fader moves.
       const by = state.muted_by ?? [];
-      detail.textContent = by.length > 0 ? `Muted by VCA ${by.join(", ")}` : state.detail;
+      const mutedBy = by.length > 0 ? `Muted by VCA ${by.join(", ")}` : "";
+      // That a bus plays on its backup is said either way, for as long as it does.
+      const backup = state.backup_for ? ` (backup for ${state.backup_for})` : "";
+      detail.textContent = `${mutedBy || state.detail}${backup}`;
       // At the button too: on hover, and as its description for a screen reader.
-      mute.title = by.length > 0 ? detail.textContent : "";
+      mute.title = mutedBy;
       safe.setAttribute("aria-pressed", String(Boolean(state.recall_safe)));
       safe.setAttribute("aria-label", `Safe from scenes: ${called}`);
       mute.setAttribute("aria-pressed", String(state.muted));

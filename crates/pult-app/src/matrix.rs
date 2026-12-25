@@ -174,17 +174,21 @@ fn column_head(ui: &Ui, rect: Rect, view: &MixerView, column: usize) {
         .iter()
         .filter(|input| input.buses.contains(&column))
         .count();
-    let count = if fed == 1 {
+    let mut count = if fed == 1 {
         "1 input".to_owned()
     } else {
         format!("{fed} inputs")
     };
+    let on_backup = bus.backup_for.is_some();
+    if on_backup {
+        count.insert_str(0, "BACKUP · ");
+    }
     painter.text(
         pos2(x, rect.top() + 44.0),
         Align2::CENTER_CENTER,
         count,
         Theme::label_font(9.5),
-        p.text_faint,
+        if on_backup { p.text } else { p.text_faint },
     );
 }
 
