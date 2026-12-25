@@ -597,6 +597,40 @@ fn the_equalizer_view_makes_a_band_dynamic() {
 }
 
 #[test]
+fn the_equalizer_view_opens_the_single_values_of_an_input() {
+    let mut harness = harness();
+    harness.run_steps(2);
+    harness.get_by_label("EQ").click();
+    harness.run_steps(2);
+    let name = harness.state_mut().desk.view().inputs[SPOTIFY]
+        .shown_name()
+        .to_owned();
+    let threshold = format!("{name} gate threshold");
+    assert!(harness.query_by_label(&threshold).is_none(), "closed");
+    harness
+        .get_by_label(&format!("{name} gate and compressor values"))
+        .click_accesskit();
+    harness.run_steps(2);
+    harness.get_by_label(&threshold).set_value_accesskit(-30.0);
+    let view = desk_view(&mut harness);
+    let own = view.inputs[SPOTIFY].own;
+    let gate = own.gate.expect("its own values");
+    assert!((gate.threshold_db + 30.0).abs() < 0.5, "{gate:?}");
+    assert!(own.comp.is_none(), "only the gate");
+    assert!(view.inputs[0].own.gate.is_none(), "only this input");
+
+    // Its knob stands at 0: a double click there takes them away all the same.
+    assert_eq!(view.inputs[SPOTIFY].gate, 0.0);
+    harness.state_mut().state.tab = Tab::Console;
+    harness.run_steps(2);
+    for _ in 0..2 {
+        harness.get_by_label(&format!("{name} gate")).click();
+        harness.step();
+    }
+    assert!(desk_view(&mut harness).inputs[SPOTIFY].own.gate.is_none());
+}
+
+#[test]
 fn the_equalizer_view_sets_the_de_esser_of_an_input() {
     let mut harness = harness();
     harness.run_steps(2);

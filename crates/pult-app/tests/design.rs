@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use eframe::egui::{Rect, pos2, vec2};
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable as _;
 use pult_app::binding::Values;
 use pult_app::console::{self, ConsoleState, Tab};
 use pult_app::layout::{self, Control, Meters};
@@ -466,6 +467,13 @@ fn equalizer_inputs() {
     // And its de-esser takes its sibilants down now.
     view.inputs[0].deess.threshold_db = -28.0;
     view.inputs[0].deess_reduction_db = 6.5;
+    // Its compressor has own values, its gate is where the knob has it.
+    view.inputs[0].own.apply(
+        pult_core::own_values::DynamicsParam::CompRatio.change(6.0),
+        0.0,
+        0.0,
+    );
+    let opened = format!("{} gate and compressor values", view.inputs[0].shown_name());
     // Its third band is dynamic and half way in; the last band of the bus too, and at rest.
     view.inputs[0].eq[2].threshold_db = -30.0;
     view.inputs[0].eq_now_db[2] = 1.4;
@@ -476,7 +484,7 @@ fn equalizer_inputs() {
     };
     view.buses[0].eq_now_db[3] = 0.0;
     let mut harness = Harness::builder()
-        .with_size(vec2(2000.0, 1420.0))
+        .with_size(vec2(2000.0, 1540.0))
         .with_pixels_per_point(1.5)
         .build_ui(move |ui| {
             Theme::current().apply(ui.ctx());
@@ -488,6 +496,8 @@ fn equalizer_inputs() {
                     pult_app::equalizer::show(ui, &view, &mut actions);
                 });
         });
+    harness.run_steps(2);
+    harness.get_by_label(&opened).click_accesskit();
     harness.run_steps(4);
     harness.snapshot("equalizer_inputs");
 }

@@ -15,6 +15,7 @@ use pult_core::limiter::{
     DEFAULT_CEILING_DB, DEFAULT_LOOKAHEAD_MS, LIMIT_CEILING_DB, LIMIT_LOOKAHEAD_MS,
 };
 use pult_core::multiband::{HIGH_SPLIT_HZ, LOW_SPLIT_HZ, MultibandParam};
+use pult_core::own_values::{DynamicsParam, OwnDynamics};
 use pult_core::scale::{FADER_FLOOR_DB, FADER_TOP_DB, Span};
 use pult_core::sidechain::{SidechainChange, SidechainParam};
 use pult_core::strip::{HPF_RANGE_HZ, LPF_RANGE_HZ, MAX_DELAY_MS, WIDTH_RANGE};
@@ -82,6 +83,7 @@ impl Dial {
                 both_ways: true,
             }),
             // The level of a crossing: the range of a fader, 0 dB at home.
+            Binding::Input(_, InputParam::Dynamics(param)) => Some(Self::of_dynamics(param)),
             Binding::Send { .. } => Some(Self {
                 span: Span::even((FADER_FLOOR_DB, FADER_TOP_DB)),
                 home: 0.0,
@@ -169,6 +171,21 @@ impl Dial {
         }
     }
 
+    /// The dial of a single value of a gate or a compressor. A double click puts it where one
+    /// starts that never had a knob.
+    fn of_dynamics(param: DynamicsParam) -> Self {
+        let span = if param.by_octaves() {
+            Span::octaves(param.range())
+        } else {
+            Span::even(param.range())
+        };
+        Self {
+            span,
+            home: OwnDynamics::default().read(param, 0.0, 0.0),
+            both_ways: false,
+        }
+    }
+
     /// The dial of a filter of a sidechain, by octaves from the end where it is off; `None` for
     /// its key, which is an input.
     fn of_sidechain(param: SidechainParam) -> Option<Self> {
@@ -243,6 +260,7 @@ pub fn number(value: Value) -> Option<f32> {
         Value::Duck(change) => Some(change.number()),
         Value::Sidechain(change) => Some(change.number()),
         Value::Deess(change) => Some(change.number()),
+        Value::Dynamics(change) => Some(change.value),
         _ => None,
     }
 }
@@ -267,6 +285,7 @@ fn with_number(value: Value, number: f32) -> Value {
             Value::Sidechain(change.param().change(number))
         }
         Value::Deess(change) => Value::Deess(change.param().change(number)),
+        Value::Dynamics(change) => Value::Dynamics(change.param.change(number)),
         other => other,
     }
 }
@@ -292,6 +311,7 @@ pub fn format_value(value: Value) -> String {
             "off".to_owned()
         }
         Value::Deess(DeessChange::Freq(hz)) => format_value(Value::Freq(hz)),
+        Value::Dynamics(change) => change.param.shown(change.value),
         Value::Duck(DuckChange::Threshold(db)) | Value::Deess(DeessChange::Threshold(db)) => {
             format!("{db:.0} dB")
         }
@@ -411,6 +431,16 @@ pub fn dial(ui: &mut Ui, value: &mut f32, dial: Dial, size: f32, label: &str) ->
     response
 }
 
+/// Whether own values stand beside the knob of `binding`, a gate or a compressor of an input: the
+/// number of the knob says nothing then.
+#[must_use]
+pub fn has_own(view: &MixerView, binding: Binding) -> bool {
+    let Binding::Input(index, param @ (InputParam::Gate | InputParam::Comp)) = binding else {
+        return false;
+    };
+    (view.inputs.get(index)).is_some_and(|input| input.own.has(param == InputParam::Gate))
+}
+
 /// A dial bound to `binding` of width `width`: `text` over it, its value under it. Returns what the
 /// user changed.
 pub fn labelled(
@@ -434,13 +464,22 @@ pub fn labelled(
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 1.0;
             ui.label(RichText::new(text).size(8.5).color(p.text_faint));
-            let changed = dial(ui, &mut set, the_dial, size, &title).changed();
+            let response = dial(ui, &mut set, the_dial, size, &title);
+            // A knob that stands at its start already still takes own values away.
+            let back = response.double_clicked() && has_own(values.view(), binding);
+            let changed = response.changed() || back;
             let shown = with_number(value, set);
             if changed {
                 action = values.write(binding, shown);
             }
+            // A turn takes the number back at once: it replaces them.
+            let says = if !changed && has_own(values.view(), binding) {
+                "own".to_owned()
+            } else {
+                format_for(binding, shown)
+            };
             ui.label(
-                RichText::new(format_for(binding, shown))
+                RichText::new(says)
                     .font(Theme::value_font(9.0))
                     .color(p.text_dim),
             );
@@ -478,7 +517,7 @@ pub fn reduction(view: &MixerView, binding: Binding) -> Option<(String, bool)> {
         }
         Binding::Input(index, InputParam::Gate) => {
             let input = view.inputs.get(index)?;
-            if input.gate <= 0.0 {
+            if input.gate <= 0.0 && !input.own.has(true) {
                 return None;
             }
             Some(if input.gate_open && input.gate_reduction_db < 0.5 {
@@ -489,7 +528,7 @@ pub fn reduction(view: &MixerView, binding: Binding) -> Option<(String, bool)> {
         }
         Binding::Input(index, InputParam::Comp) => {
             let input = view.inputs.get(index)?;
-            if input.comp <= 0.0 {
+            if input.comp <= 0.0 && !input.own.has(false) {
                 return None;
             }
             let db = input.comp_reduction_db;
@@ -724,5 +763,42 @@ mod tests {
         assert_eq!(with_number(Value::Freq(1.0), 2.0), Value::Freq(2.0));
         assert_eq!(number(with_number(Value::Boost(1.0), 2.0)), Some(2.0));
         assert_eq!(number(Value::Switch(true)), None);
+    }
+
+    #[test]
+    fn the_single_values_have_dials_and_the_knob_says_own_beside_them() {
+        use pult_core::view::{Action, Desk as _, FakeDesk};
+        let at = |param| Binding::Input(0, InputParam::Dynamics(param));
+        for param in DynamicsParam::all() {
+            let dial = Dial::of(at(param)).expect("a dial");
+            let ends = (dial.span.low(), dial.span.high());
+            assert_eq!(ends, param.range());
+            assert!((ends.0..=ends.1).contains(&dial.home), "{param:?}");
+            let value = Value::Dynamics(param.change(ends.1));
+            assert_eq!(number(value), Some(ends.1));
+            let low = Value::Dynamics(param.change(ends.0));
+            assert_eq!(with_number(value, ends.0), low);
+        }
+        let ratio = Value::Dynamics(DynamicsParam::CompRatio.change(4.0));
+        assert_eq!(format_value(ratio), "4.0:1");
+
+        let mut desk = FakeDesk::new();
+        let gate = Binding::Input(0, InputParam::Gate);
+        let comp = Binding::Input(0, InputParam::Comp);
+        desk.act(Action::InputGate {
+            input: 0,
+            amount: 0.0,
+        })
+        .expect("off");
+        assert!(!has_own(&desk.view(), gate));
+        assert_eq!(reduction(&desk.view(), gate), None);
+        desk.act(Action::InputDynamics {
+            input: 0,
+            change: DynamicsParam::GateThreshold.change(-40.0),
+        })
+        .expect("a value");
+        let view = desk.view();
+        assert!(has_own(&view, gate) && !has_own(&view, comp));
+        assert!(reduction(&view, gate).is_some(), "it is at work");
     }
 }

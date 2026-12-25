@@ -135,6 +135,8 @@ Der ganze Zustand als JSON. `503 not_ready`, bis der Besitzer der Route das erst
   je Teil alle seine Werte (`threshold_db`, `range_db`, `attack_ms`, `hold_ms`, `release_ms` bzw. `threshold_db`, `ratio`,
   `attack_ms`, `release_ms`, `makeup_db`). Dann gelten sie, und `gate` bzw. `comp` nennt nur noch, wo der Regler zuletzt
   stand. Wer den Regler setzt, löscht sie. Fehlt das Feld (älteres pult), gibt es keine.
+- `dynamics` nennt mit denselben Schlüsseln immer alle Werte, mit denen beide arbeiten, eigene wie vom Regler; für einen
+  Teil, der aus ist, die, mit denen er anginge.
 - `scenes` sind die Szenen des Profils in dessen Reihenfolge.
 - `recall_safe` an Eingang, Bus und VCA: Szenen lassen ihn aus. Fehlt das Feld (älteres pult), liest es sich als `false`.
 - `vcas` sind die VCA-Gruppen des Profils: `inputs` zählt ab 1 wie in den Adressen, `buses` nennt Namen. `gain_db` und
