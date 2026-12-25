@@ -113,7 +113,7 @@ Verschwindet ein Gerät während des Laufs (USB gezogen, in Windows deaktiviert,
   wieder stimmt (oder pult neu startet). Ein
   Eingang muss mit derselben Kanalzahl zurückkommen, sonst hilft nur ein Neustart von pult.
 - Auch ein Gerät, das ohne Fehlermeldung einfach keine Daten mehr liefert, gilt nach zwei Sekunden als weg.
-- Beim Start müssen alle Geräte da sein; fehlt eines, startet pult nicht.
+- Beim Start müssen alle Geräte da sein; fehlt eines, startet pult nicht. Ausnahme: ein Bus mit Ersatzgerät, siehe unten.
 
 **Ersatzgerät:** Steht im Profil am Bus ein `backup = "…"`, spielt der Bus dort weiter, solange sein Gerät weg ist:
 
@@ -129,7 +129,11 @@ Verschwindet ein Gerät während des Laufs (USB gezogen, in Windows deaktiviert,
 - Das Ersatzgerät darf eine andere Kanalzahl haben und unter Windows auch eine andere übliche Abtastrate, Windows rechnet
   dann um. Auf anderen Systemen muss das Gerät die Rate des Busses selbst anbieten.
 - Das Ersatzgerät darf nicht das Gerät eines Busses sein, auch nicht das eigene unter einem anderen Namensteil,
-  sonst meldet pult es beim Start und der Bus läuft ohne Ersatz. Beim Start muss weiterhin das eigene Gerät da sein.
+  sonst meldet pult es beim Start und der Bus läuft ohne Ersatz.
+- Fehlt das eigene Gerät schon beim Start, beginnt der Bus gleich auf dem Ersatz und wechselt später wie oben zurück. Er
+  läuft dann mit der Abtastrate des Ersatzes: Kommt das eigene Gerät mit einer anderen, bleibt der Bus auf dem Ersatz und
+  pult sagt es; nach einem Neustart der Route spielt er wieder auf dem eigenen. Fehlt auch der Ersatz, startet die Route
+  nicht.
 - Lautstärke, EQ und Limiter des Busses gelten auf dem Ersatz unverändert: vorher prüfen, ob er dort nicht zu laut ist.
 
 ### Mehr Eingänge mischen
