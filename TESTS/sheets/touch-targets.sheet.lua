@@ -26,7 +26,8 @@ return {
       note = "a strip shows its fader and its mute only",
     },
     {
-      expect = "[...document.querySelectorAll('.more')].map((e) => e.click()).length === 5",
+      expect = "[...document.querySelectorAll('.more')].map((e) => e.click()).length > 0"
+        .. " && [...document.querySelectorAll('.strip')].every((e) => e.classList.contains('open'))",
       note = "every strip opened",
     },
     {
