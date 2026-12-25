@@ -1108,6 +1108,32 @@ mod tests {
         assert_eq!(lengths, [short, short, short, 50 * short, 50 * short]);
     }
 
+    /// A long callback is mixed in several pieces, and each lands at its own place in the track.
+    #[test]
+    fn a_long_callback_is_whole_in_the_tracks() {
+        const LONG: usize = 2_400;
+        let dir = Folder::new();
+        let mut offline = band(&dir);
+        let feed = vec![0.25_f32; LONG * 2];
+        let play = |offline: &mut Offline, times: usize| {
+            for _ in 0..times {
+                offline.process(&[&feed, &feed, &feed], LONG);
+            }
+        };
+        play(&mut offline, 60);
+        offline
+            .running()
+            .record_bus(0, Rec::Tracks)
+            .expect("starts");
+        play(&mut offline, 5);
+        drop(offline);
+        for name in dir.names() {
+            let samples = dir.wav(&name).samples;
+            assert_eq!(samples.len(), 5 * LONG * 2);
+            assert!(samples.iter().all(|s| (s - 0.25).abs() < 0.01), "{name}");
+        }
+    }
+
     #[test]
     fn a_muted_input_is_silent_on_its_track_and_one_that_is_soloed_away_is_not() {
         let dir = Folder::new();
@@ -1161,6 +1187,24 @@ mod tests {
         let why = offline.running().record_bus(0, Rec::Tracks).unwrap_err();
         assert!(why.contains("no input is routed to A1"), "{why}");
         assert_eq!(dir.names(), [""; 0]);
+    }
+
+    #[test]
+    fn a_track_that_cannot_be_made_leaves_none_of_the_others() {
+        let dir = Folder::new();
+        let mut offline = band(&dir);
+        play_band(&mut offline, 1, &mut 0, &[]);
+        let recorder = &mut offline.running().recorders[0];
+        // With the bus the second name is longer than a name of a file can be.
+        let (bus, input) = ("\u{1f3b8}".repeat(55), "\u{1f3b8}".repeat(64));
+        let inputs = [(0, "Mic"), (2, input.as_str())];
+        let why = recorder.start_tracks(&bus, &inputs, Some(dir.text()));
+        assert!(why.is_err_and(|why| why.contains("cannot be made")));
+        assert_eq!(dir.names(), [""; 0]);
+        assert!(!recorder.is_recording());
+        // And the bus can still be recorded.
+        let paths = recorder.start_tracks("A1", &inputs[..1], Some(dir.text()));
+        assert_eq!(paths.expect("starts").len(), 1);
     }
 
     /// Two tracks, a stereo and a mono one, written with room for `most_data` in a file.
@@ -1228,6 +1272,15 @@ mod tests {
         assert!(why.contains("cannot be made"), "{why}");
         assert_eq!(dir.wav("a.wav").samples, [0.5; 200]);
         assert_eq!(dir.wav("b.wav").samples, [0.5; 100]);
+
+        // Only the second of the next files cannot be made: the first goes again.
+        let dir = Folder::new();
+        let (mut tap, _switch, mut scribe) = two_tracks(&dir, 600);
+        scribe.takes[1].stem = "no such folder/b".to_owned();
+        tap.feed(&[0.5; 600], 3);
+        let why = scribe.run().1.expect("a reason");
+        assert!(why.contains("cannot be made"), "{why}");
+        assert_eq!(dir.names(), ["a.wav", "b.wav"]);
 
         // One of two files cannot be written any more: the other is cut to its length.
         let dir = Folder::new();
