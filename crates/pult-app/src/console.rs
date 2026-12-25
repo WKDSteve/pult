@@ -166,6 +166,7 @@ const HEADER_GLITCHES: f32 = 85.0;
 const HEADER_DROPOUTS: f32 = 125.0;
 const HEADER_RUNTIME: f32 = 125.0;
 const HEADER_RUNNING: f32 = 70.0;
+const HEADER_REC: f32 = 60.0;
 /// The shortest and the longest a profile's name gets; all of it shows on hover.
 const PROFILE_MIN: f32 = 60.0;
 const PROFILE_MAX: f32 = 160.0;
@@ -208,7 +209,11 @@ impl HeaderLeft {
 
 fn header_bar(ui: &mut Ui, view: &MixerView, state: &mut ConsoleState, actions: &mut Vec<Action>) {
     let p = &Theme::current().palette;
-    let left = HeaderLeft::at(ui.available_width());
+    // While something is recorded the header says so, whatever else has to go for it.
+    let recorded = view.buses.iter().filter(|bus| bus.recording.is_some());
+    let recorded = recorded.count();
+    let rec_room = if recorded > 0 { HEADER_REC } else { 0.0 };
+    let left = HeaderLeft::at(ui.available_width() - rec_room);
     ui.horizontal_centered(|ui| {
         // Word mark: a small lit square and the name.
         let (dot, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
@@ -228,6 +233,11 @@ fn header_bar(ui: &mut Ui, view: &MixerView, state: &mut ConsoleState, actions: 
         }
         ui.add_space(18.0);
 
+        match recorded {
+            0 => {}
+            1 => pill(ui, "REC", p.mute),
+            more => pill(ui, &format!("REC {more}"), p.mute),
+        }
         if left.stats >= 3 {
             stat(ui, "RUNTIME", &format_elapsed(view.elapsed), p.text);
         }

@@ -45,6 +45,7 @@ pub mod select;
 pub mod sidechain;
 pub mod stage;
 pub mod strip;
+pub mod tape;
 pub mod tone;
 pub mod vca;
 pub mod view;

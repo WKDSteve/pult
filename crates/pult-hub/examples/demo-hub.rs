@@ -35,6 +35,8 @@ fn main() -> Result<(), String> {
     let stopping = Arc::clone(&stop);
     let owner = std::thread::spawn(move || {
         let mut desk = Demo(FakeDesk::new());
+        // The page ends recordings and starts none, so one is there to end.
+        let _ = desk.act(Action::BusRecord { bus: 1, on: true });
         while !stopping.load(Ordering::Relaxed) && !pump.stop_asked() {
             let view = desk.view();
             pump.pump(&mut desk, &view);

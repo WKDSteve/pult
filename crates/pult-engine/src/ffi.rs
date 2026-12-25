@@ -3,10 +3,13 @@
 //! Microsoft's documentation names build 20348, and only Windows 11 is tested). Also the device
 //! notifications that wake the supervisor when an audio device comes or goes.
 //!
-//! This is the only module of pult with `unsafe` code. Every block names the condition it
+//! Beside `ffi_unix` the only module of pult-engine with `unsafe` code. Every block names the condition it
 //! relies on; everything outside works with the safe types below.
 
+use std::ffi::OsString;
 use std::mem::size_of;
+use std::os::windows::ffi::OsStringExt;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
@@ -28,6 +31,7 @@ use windows::Win32::Media::Audio::{
 };
 use windows::Win32::Media::Multimedia::WAVE_FORMAT_IEEE_FLOAT;
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
+use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows::Win32::System::Com::StructuredStorage::{
     PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
 };
@@ -38,6 +42,7 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{
     AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW, CreateMutexW,
     GetCurrentProcess, OpenMutexW, OpenProcess, OpenProcessToken,
@@ -46,7 +51,9 @@ use windows::Win32::System::Threading::{
     SYNCHRONIZATION_SYNCHRONIZE, SetProcessInformation, WaitForMultipleObjects,
 };
 use windows::Win32::System::Variant::VT_BLOB;
-use windows::core::{HSTRING, Interface, PCWSTR, Result, w};
+use windows::core::{GUID, HRESULT, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
+
+use crate::recorder::LocalTime;
 
 /// A named mark in the user's session, held while it lives: a mutex that is only named, never
 /// waited on, so nothing can deadlock on it.
@@ -654,6 +661,68 @@ fn engine_period(enumerator: &IMMDeviceEnumerator, id: &str) -> Result<crate::En
         min,
         max,
     })
+}
+
+/// The space free for the user on the disk of `dir`, in bytes.
+pub(crate) fn free_space(dir: &Path) -> std::result::Result<u64, String> {
+    let dir = HSTRING::from(dir.as_os_str());
+    let mut free = 0_u64;
+    // SAFETY: the path ends in a NUL and lives across the call; `free` is a u64 of this frame. The
+    // first value is what this user may use, which a quota can make less than what is free.
+    unsafe { GetDiskFreeSpaceExW(&dir, Some(&raw mut free), None, None) }
+        .map_err(|err| err.message())?;
+    Ok(free)
+}
+
+/// Date and time where the user is.
+pub(crate) fn local_time() -> LocalTime {
+    // SAFETY: no arguments and no conditions; it returns the time by value.
+    let now = unsafe { GetLocalTime() };
+    LocalTime {
+        year: i32::from(now.wYear),
+        month: now.wMonth.into(),
+        day: now.wDay.into(),
+        hour: now.wHour.into(),
+        minute: now.wMinute.into(),
+        second: now.wSecond.into(),
+    }
+}
+
+/// Memory a shell call handed over, freed when it goes.
+struct TaskMemory(PWSTR);
+
+impl Drop for TaskMemory {
+    fn drop(&mut self) {
+        // SAFETY: the pointer came from a call that allocates with the COM task allocator, or is
+        // null, which CoTaskMemFree takes; nothing uses it afterwards.
+        unsafe { CoTaskMemFree(Some(self.0.0.cast())) }
+    }
+}
+
+/// `FOLDERID_Music` of `KnownFolders.h`.
+const MUSIC: GUID = GUID::from_u128(0x4bd8d571_6d19_48d3_be97_422220080e43);
+
+/// The user's folder for music, wherever they moved it. It has to be there.
+pub(crate) fn music_folder() -> std::result::Result<PathBuf, String> {
+    // Linked here and not taken from the `windows` crate: its wrapper forgets the pointer on an
+    // error, and what the call allocated is to be freed then too.
+    windows_core::link!("shell32.dll" "system" fn SHGetKnownFolderPath(
+        id: *const GUID, flags: u32, token: HANDLE, path: *mut PWSTR
+    ) -> HRESULT);
+    let mut path = TaskMemory(PWSTR::null());
+    // SAFETY: the id and `path` live across the call, no flags, and a null token means the user of
+    // this process. Whatever it stores in `path` is freed when `path` goes, on an error too.
+    unsafe { SHGetKnownFolderPath(&MUSIC, 0, HANDLE::default(), &raw mut path.0) }
+        .ok()
+        .map_err(|err| err.message())?;
+    // SAFETY: the call succeeded, so this is a string that ends in a NUL and lives until `path` is
+    // dropped at the end of this function.
+    let music = PathBuf::from(OsString::from_wide(unsafe { path.0.as_wide() }));
+    if music.is_dir() {
+        Ok(music)
+    } else {
+        Err(format!("{} is not there", music.display()))
+    }
 }
 
 #[cfg(test)]

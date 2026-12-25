@@ -5,6 +5,8 @@
 //! (or the switch of the equalizer on a bus), mute/solo, fader with meter, readout.
 //! The elements of a strip say which control goes into which zone and what it is bound to.
 
+use std::fmt::Write as _;
+
 use eframe::egui::{
     Align, Align2, Color32, CornerRadius, Label, Layout, Rect, RichText, Stroke, StrokeKind, Ui,
     UiBuilder, Vec2, pos2, vec2,
@@ -16,10 +18,12 @@ use super::knob::{format_pan, knob};
 use super::meter::{MeterState, meter, meter_scale};
 use super::scale::format_db;
 use super::toggle::{Role, toggle};
-use crate::binding::{Binding, Value, Values};
+use crate::binding::{Binding, BusParam, InputParam, Value, Values};
 use crate::layout::{Control, Element, Meters, Owner, Place, Strip, StripStyle, Zone};
 use crate::theme::Theme;
-use pult_core::view::{Action, BusView, GAIN_RANGE_DB, InputView, MixMode, MixerView, SourceKind};
+use pult_core::view::{
+    Action, BusView, GAIN_RANGE_DB, InputView, MixMode, MixerView, RecordingView, SourceKind,
+};
 
 const HEADER_HEIGHT: f32 = 38.0;
 const PAN_HEIGHT: f32 = 58.0;
@@ -128,6 +132,41 @@ impl Zones {
             Zone::Info => self.pan.union(self.assign),
         }
     }
+}
+
+/// What the record button says on hover while its bus is recorded.
+fn recorded_into(recording: &RecordingView) -> String {
+    let mut text = format!("records into {}", recording.file);
+    if recording.missing_s > 0.0 {
+        let _ = write!(
+            text,
+            "\n{:.2} s in it are silence: the disk was too slow",
+            recording.missing_s
+        );
+    }
+    text
+}
+
+/// The widths of a row of three buttons or more that share `room`: each its text and the same
+/// margin. `None` for fewer, which have room enough, and when something else stands in the row.
+fn text_widths(ui: &Ui, parts: &[Element], room: f32) -> Option<Vec<f32>> {
+    if parts.len() < 3 {
+        return None;
+    }
+    let mut widths = Vec::with_capacity(parts.len());
+    for part in parts {
+        let Control::Toggle { text, .. } = &part.control else {
+            return None;
+        };
+        let font = Theme::label_font(11.0);
+        let text = ui
+            .painter()
+            .layout_no_wrap(text.clone(), font, Color32::WHITE);
+        widths.push(text.size().x);
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let margin = (room - widths.iter().sum::<f32>()) / widths.len().max(1) as f32;
+    Some(widths.into_iter().map(|width| width + margin).collect())
 }
 
 /// Runs `add` in a child of `ui` confined to `rect`.
@@ -326,8 +365,10 @@ impl<'v> Draw<'_, 'v> {
                     ui.spacing_mut().item_spacing.x = gap;
                     #[allow(clippy::cast_precision_loss)]
                     let count = parts.len() as f32;
-                    let width = (rect.width() - gap * (count - 1.0)) / count;
-                    for part in parts {
+                    let room = rect.width() - gap * (count - 1.0);
+                    let widths = text_widths(ui, parts, room);
+                    for (at, part) in parts.iter().enumerate() {
+                        let width = widths.as_ref().map_or(room / count, |widths| widths[at]);
                         match (&part.control, part.bind) {
                             (Control::Dial { text }, Some(binding)) => {
                                 let action =
@@ -534,9 +575,19 @@ impl<'v> Draw<'_, 'v> {
             Some(Value::Mix(mode)) => (mode == MixMode::Mono, format!("{title} mono")),
             _ => return,
         };
+        let recording = match binding {
+            Binding::Bus(bus, BusParam::Record) => self.view().buses[bus].recording.as_ref(),
+            _ => None,
+        };
+        let length = recording.map(RecordingView::length);
+        let text = length.as_deref().unwrap_or(text);
         let mut button = toggle(ui, &mut on, text, &label, *role, size);
-        if *role == Role::Mute
-            && let Some(by) = self.muted_by()
+        if let Some(recording) = recording {
+            button = button.on_hover_text(recorded_into(recording));
+        } else if matches!(
+            binding,
+            Binding::Input(_, InputParam::Mute) | Binding::Bus(_, BusParam::Mute)
+        ) && let Some(by) = self.muted_by()
         {
             button = button.on_hover_text(format!("muted by {by}"));
         }

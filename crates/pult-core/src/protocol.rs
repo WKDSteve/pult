@@ -300,6 +300,9 @@ pub struct BusState {
     /// it is stereo.
     #[serde(default, skip_serializing_if = "MixMode::is_stereo")]
     pub mix: MixMode,
+    /// The recording of what it plays; left out while there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording: Option<RecordingState>,
     /// Its limiter, as the fields `limit_on`, `limit_db` and `limit_lookahead_ms`; off and zero
     /// from a run older than limiters ([`LimitSettings::OLDER_RUN`]).
     #[serde(flatten)]
@@ -364,6 +367,15 @@ pub struct BusState {
     pub clipped: u64,
 }
 
+/// The recording of a bus.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecordingState {
+    /// Its length so far in seconds.
+    pub seconds: f64,
+    /// The name of the file that is written, without its folder.
+    pub file: String,
+}
+
 /// What kind of thing happened to a device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -402,7 +414,8 @@ impl EventState {
             event_type: match event.kind {
                 EventKind::Lost => EventType::Lost,
                 EventKind::Back => EventType::Back,
-                EventKind::Refused => EventType::Refused,
+                // A client of before recordings knows no other word for "it does not go on".
+                EventKind::Refused | EventKind::Recording => EventType::Refused,
                 EventKind::Slow => EventType::Slow,
             },
             text: event.text.clone(),
@@ -570,6 +583,10 @@ impl BusState {
             eq: bus.eq.to_vec(),
             eq_now_db: bus.eq_now_db.to_vec(),
             mix: bus.mix,
+            recording: bus.recording.as_ref().map(|recording| RecordingState {
+                seconds: recording.seconds,
+                file: recording.file.clone(),
+            }),
             limit: bus.limit,
             monitor: bus.monitor,
             minus: bus.minus.map(|input| input + 1),
@@ -832,6 +849,7 @@ fn set_of(command: &Command) -> Option<(Place, String, OpValue, u32)> {
             &format!("mb/{}", change.param().word()),
             Number(change.number()),
         ),
+        Command::Record(to, on) => at(Bus(to), "rec", Switch(on)),
         Command::BusMix(to, mode) => at(Bus(to), "mix", OpValue::Word(mode.word().to_owned())),
         Command::BusDelay(to, ms) => at(Bus(to), "delay", Number(ms)),
         Command::Monitor(to, on) => at(Bus(to), "monitor", Switch(on)),
@@ -1087,6 +1105,11 @@ fn value_for(binding: Binding, value: &OpValue, address: &str) -> Result<Value, 
         (Binding::Bus(_, BusParam::LimitLookahead), OpValue::Number(ms)) => {
             limit(LimitChange::Lookahead(wants_number(*ms)?)).map(|_| Value::Lookahead(*ms))
         }
+        (Binding::Bus(_, BusParam::Record), OpValue::Switch(false)) => Ok(Value::Switch(false)),
+        (Binding::Bus(_, BusParam::Record), OpValue::Switch(true)) => Err(format!(
+            "{address} takes only false from here: a recording is started at the pult itself"
+        )),
+        (Binding::Bus(_, BusParam::Record), _) => Err(format!("{address} takes false")),
         (Binding::Bus(_, BusParam::Mix), value) => {
             let mode = match value {
                 OpValue::Word(word) => MixMode::from_word(word),
@@ -1759,6 +1782,31 @@ mod tests {
         let json = serde_json::to_value(&state).expect("to JSON");
         assert!(json["buses"][0].get("mix").is_none());
         assert_eq!(json["buses"][1]["mix"], "mono");
+        let read: State = serde_json::from_value(json).expect("from JSON");
+        assert_eq!(read, state);
+    }
+
+    #[test]
+    fn a_recording_is_seen_and_ended_from_outside_but_never_started() {
+        let set = |value: &str| {
+            action(&format!(
+                r#"{{"op":"set","address":"bus/A1/rec","value":{value}}}"#
+            ))
+        };
+        assert_eq!(set("false"), Ok(Action::BusRecord { bus: 0, on: false }));
+        assert!(set("true").is_err_and(|why| why.contains("started at the pult itself")));
+        assert!(set("1").is_err());
+
+        let mut view = view();
+        view.buses[0].recording = Some(crate::view::RecordingView {
+            seconds: 12.5,
+            missing_s: 0.0,
+            file: "A1 2026-12-25 14-30-05.wav".to_owned(),
+        });
+        let state = State::new(&view, Vec::new());
+        let json = serde_json::to_value(&state).expect("to JSON");
+        assert_eq!(json["buses"][0]["recording"]["seconds"], 12.5);
+        assert!(json["buses"][1].get("recording").is_none());
         let read: State = serde_json::from_value(json).expect("from JSON");
         assert_eq!(read, state);
     }

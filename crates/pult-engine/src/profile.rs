@@ -2,6 +2,8 @@
 //!
 //! ```toml
 //! latency_ms = 40              # optional, default 40
+//! record_dir = 'D:\Takes'      # optional: the folder recordings go to, a full path; without it
+//!                              # the folder pult in your music
 //! pfl = false                  # optional: true lets solo on a monitor bus listen before the fader
 //!
 //! [[bus]]
@@ -185,6 +187,7 @@ struct File {
     latency_ms: Option<u32>,
     #[serde(default)]
     pfl: bool,
+    record_dir: Option<String>,
     #[serde(default)]
     bus: Vec<BusEntry>,
     #[serde(default)]
@@ -1052,6 +1055,7 @@ pub fn parse(text: &str) -> Result<RouteSpec, ProfileError> {
         scenes: Vec::with_capacity(file.scene.len()),
         pfl: file.pfl,
         vcas: Vec::with_capacity(file.vca.len()),
+        record_dir: file.record_dir,
     };
     for entry in file.vca {
         vca(text, entry, &mut spec)?;
@@ -1243,6 +1247,7 @@ pub fn render(spec: &RouteSpec) -> String {
     if spec.pfl {
         let _ = writeln!(text, "pfl = true");
     }
+    text.push_str(&text_line("record_dir", spec.record_dir.as_ref()));
     for bus in &spec.buses {
         let _ = write!(
             text,
@@ -1736,6 +1741,7 @@ fn merged(existing: &str, spec: &RouteSpec) -> Option<String> {
     }
 
     set_switch(file.as_table_mut(), "pfl", spec.pfl);
+    set_text(file.as_table_mut(), "record_dir", spec.record_dir.as_ref());
 
     let buses = file.get_mut("bus")?.as_array_of_tables_mut()?;
     if buses.len() != spec.buses.len() {
@@ -2217,6 +2223,22 @@ mod tests {
     }
 
     const EXAMPLE: &str = include_str!("../../../examples/pult.toml");
+
+    #[test]
+    fn the_folder_of_recordings_is_kept_and_changed_in_place() {
+        let text = "# mine\nrecord_dir = 'D:\\Takes'\n\n[[bus]]\nname = \"A1\"\ndevice = \"out\"\n\
+                    \n[[input]]\ndevice = \"in\"\nbuses = [\"A1\"]\n";
+        let mut spec = parse(text).expect("valid");
+        assert_eq!(spec.record_dir.as_deref(), Some("D:\\Takes"));
+        assert_eq!(parse(&render(&spec)).as_ref(), Ok(&spec));
+        assert_eq!(merge(text, &spec), text);
+        for dir in [Some("E:\\Neu"), None, Some("/takes")] {
+            spec.record_dir = dir.map(str::to_owned);
+            let merged = merge(text, &spec);
+            assert_eq!(parse(&merged).as_ref(), Ok(&spec), "{merged}");
+            assert_eq!(merged.starts_with("# mine"), dir.is_some(), "{merged}");
+        }
+    }
 
     #[test]
     fn merge_changes_only_what_differs_and_keeps_the_rest() {

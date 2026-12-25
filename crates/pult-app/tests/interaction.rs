@@ -465,6 +465,32 @@ fn a_bus_is_mono_at_its_strip_and_any_mix_in_the_equalizer_view() {
 }
 
 #[test]
+fn a_bus_is_recorded_at_its_strip_and_the_header_says_so() {
+    let mut harness = harness();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("REC").is_none());
+    harness.get_by_label("A1 recording").click();
+    let recorded = |view: &MixerView| {
+        let buses = view.buses.iter();
+        buses.map(|bus| bus.recording.is_some()).collect::<Vec<_>>()
+    };
+    let view = desk_view(&mut harness);
+    assert_eq!(recorded(&view)[..2], [true, false]);
+    harness.run_steps(2);
+    harness.get_by_label("REC");
+    harness.get_by_label("A2 recording").click();
+    desk_view(&mut harness);
+    harness.run_steps(2);
+    harness.get_by_label("REC 2");
+    for bus in ["A1 recording", "A2 recording"] {
+        harness.get_by_label(bus).click();
+        desk_view(&mut harness);
+    }
+    harness.run_steps(2);
+    assert!(harness.query_by_label("REC").is_none());
+}
+
+#[test]
 fn the_equalizer_view_sets_the_limiter() {
     let mut harness = harness();
     harness.run_steps(2);

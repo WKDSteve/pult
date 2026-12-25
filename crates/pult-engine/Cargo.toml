@@ -23,5 +23,9 @@ toml_edit.workspace = true
 windows.workspace = true
 windows-core.workspace = true
 
+# The recorder: free space (statvfs) and local time. In the tree already, through cpal.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [lints]
 workspace = true

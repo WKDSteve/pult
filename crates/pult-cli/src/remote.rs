@@ -280,6 +280,10 @@ fn shown(state: &State) -> Vec<String> {
             let _ = write!(line, "  delay {:.1} ms", bus.delay_ms);
         }
         line.push_str(&held_back(bus));
+        if let Some(recording) = &bus.recording {
+            let length = pult_core::view::recorded(recording.seconds);
+            let _ = write!(line, "  REC {length} {}", recording.file);
+        }
         line.push_str(&muted_words(bus.muted, &bus.muted_by));
         lines.push(line);
     }

@@ -494,6 +494,31 @@ function makeKnob(address, word, what, scale = KNOB) {
   };
 }
 
+// The recording of a bus while there is one, and the button that ends it: it is started at the PC only.
+function makeRecording(address) {
+  const node = make("div", "recording");
+  const text = make("span");
+  const stop = make("button", null, "Stop");
+  stop.type = "button";
+  stop.addEventListener("click", () => ask({ op: "set", address: `${address}/rec`, value: false }));
+  node.append(text, stop);
+  return {
+    // In the strip only while there is a recording, before `next`.
+    update(recording, called, next) {
+      if (!recording) {
+        node.remove();
+        return;
+      }
+      if (!node.isConnected) {
+        next.before(node);
+      }
+      text.textContent = `Recording ${clock(recording.seconds)}`;
+      text.title = recording.file;
+      stop.setAttribute("aria-label", `Stop recording ${called}`);
+    },
+  };
+}
+
 // A strip of an input, a bus or a VCA (`kind`); `update` fills it from each new state, so focus and a
 // slider in the hand survive.
 function makeStrip(address, title, kind) {
@@ -544,6 +569,7 @@ function makeStrip(address, title, kind) {
   const eq = kind === "bus" ? make("button") : null;
   const limit = kind === "bus" ? make("button") : null;
   const mono = kind === "bus" ? make("button") : null;
+  const recording = kind === "bus" ? makeRecording(address) : null;
   // Which strips are in view is this page's own business: the hub is not asked.
   const spill = isVca ? make("button", "spill", "Spill") : null;
   if (isVca) {
@@ -632,6 +658,8 @@ function makeStrip(address, title, kind) {
         limit.setAttribute("aria-label", `LIM of ${called}`);
         mono.setAttribute("aria-pressed", String(state.mix === "mono"));
         mono.setAttribute("aria-label", `Mono of ${called}`);
+        // Not in `extra`: that is folded away on a phone.
+        recording.update(state.recording, called, extra);
       }
       meter.value = state.peak_db === null ? METER_FLOOR : state.peak_db;
       level.textContent = state.peak_db === null ? "silence" : decibels(state.peak_db);
