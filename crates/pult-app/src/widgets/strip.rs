@@ -19,7 +19,7 @@ use super::toggle::{Role, toggle};
 use crate::binding::{Binding, Value, Values};
 use crate::layout::{Control, Element, Meters, Owner, Place, Strip, StripStyle, Zone};
 use crate::theme::Theme;
-use pult_core::view::{Action, BusView, GAIN_RANGE_DB, InputView, MixerView, SourceKind};
+use pult_core::view::{Action, BusView, GAIN_RANGE_DB, InputView, MixMode, MixerView, SourceKind};
 
 const HEADER_HEIGHT: f32 = 38.0;
 const PAN_HEIGHT: f32 = 58.0;
@@ -526,10 +526,14 @@ impl<'v> Draw<'_, 'v> {
         let (Control::Toggle { text, role }, Some(binding)) = (&part.control, part.bind) else {
             return;
         };
-        let Some(Value::Switch(mut on)) = self.values.read(binding) else {
-            return;
+        let value = self.values.read(binding);
+        let title = binding.title(self.view());
+        // The mix of a bus is a word; its button is mono or back to stereo.
+        let (mut on, label) = match value {
+            Some(Value::Switch(on)) => (on, title),
+            Some(Value::Mix(mode)) => (mode == MixMode::Mono, format!("{title} mono")),
+            _ => return,
         };
-        let label = binding.title(self.view());
         let mut button = toggle(ui, &mut on, text, &label, *role, size);
         if *role == Role::Mute
             && let Some(by) = self.muted_by()
@@ -537,7 +541,12 @@ impl<'v> Draw<'_, 'v> {
             button = button.on_hover_text(format!("muted by {by}"));
         }
         if button.changed() {
-            self.write(binding, Value::Switch(on));
+            let value = match value {
+                Some(Value::Mix(_)) if on => Value::Mix(MixMode::Mono),
+                Some(Value::Mix(_)) => Value::Mix(MixMode::Stereo),
+                _ => Value::Switch(on),
+            };
+            self.write(binding, value);
         }
     }
 

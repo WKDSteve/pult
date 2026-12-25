@@ -413,6 +413,19 @@ try {
     () => document.querySelector("#buses .strip .limit").getAttribute("aria-pressed") === "true",
   );
 
+  // So does mono, which the state leaves out while a bus is stereo.
+  const mono = page.getByRole("button", { name: "Mono of A1" });
+  const saysMono = (on) => page.waitForFunction(
+    (wanted) => document.querySelector("#buses .strip .mono").getAttribute("aria-pressed") === wanted,
+    String(on),
+  );
+  check("a bus starts in stereo", (await mono.getAttribute("aria-pressed")) === "false");
+  await mono.click();
+  await saysMono(true);
+  await mono.click();
+  await saysMono(false);
+  check("the mono button switches there and back", true);
+
   // The switch of an equalizer comes back through the state too.
   const eq = page.getByRole("button", { name: "EQ of A1" });
   check("the equalizer starts on", (await eq.getAttribute("aria-pressed")) === "true");

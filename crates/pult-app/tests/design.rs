@@ -24,7 +24,7 @@ use pult_app::layout::{self, Control, Meters};
 use pult_app::theme::Theme;
 use pult_app::widgets::strip;
 use pult_core::view::{
-    BusView, EventView, InputView, LoudnessView, MeterPoint, MixerView, SourceKind,
+    BusView, EventView, InputView, LoudnessView, MeterPoint, MixMode, MixerView, SourceKind,
 };
 
 /// Frames to run before the shot, so peak lines have something to hold.
@@ -184,6 +184,8 @@ fn showcase_buses(t: f64) -> Vec<BusView> {
             } else {
                 [0.0; 4]
             },
+            // The headphones in mono.
+            mix: [MixMode::Stereo, MixMode::Mono, MixMode::Stereo][j],
             limit: pult_core::view::LimitSettings {
                 on: j != 1,
                 ceiling_db: -0.3,

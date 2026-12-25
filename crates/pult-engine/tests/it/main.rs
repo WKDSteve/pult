@@ -12,6 +12,7 @@ mod automix;
 mod backup_device;
 mod bus_comp;
 mod bus_delay;
+mod bus_mix;
 mod channel_strip;
 mod clicks;
 mod deess;

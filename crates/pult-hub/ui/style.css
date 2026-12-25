@@ -256,7 +256,8 @@ p {
   grid-template-columns: 7rem minmax(0, 1fr) 4.5rem;
 }
 
-.strip .eq {
+.strip .eq,
+.strip .mono {
   grid-column: 1;
   justify-self: start;
 }

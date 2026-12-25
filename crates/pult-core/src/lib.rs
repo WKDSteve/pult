@@ -19,6 +19,7 @@ pub mod automix;
 mod binding;
 pub mod buscomp;
 pub mod busdelay;
+pub mod busmix;
 pub mod clicks;
 pub mod control;
 pub mod deess;

@@ -14,7 +14,7 @@ use pult_app::settings::{AutoStart, StartMode};
 use pult_app::start::{self, Choice};
 use pult_app::theme::Theme;
 use pult_app::tray::{self, Answer, START_LABEL};
-use pult_core::view::{Action, BandKind, Desk, FakeDesk, MixerView};
+use pult_core::view::{Action, BandKind, Desk, FakeDesk, MixMode, MixerView};
 
 /// `FakeDesk`'s third input: -3 dB, on bus A2 only.
 const SPOTIFY: usize = 2;
@@ -439,6 +439,29 @@ fn a_bus_strip_switches_its_limiter() {
     let view = desk_view(&mut harness);
     assert!(!view.buses[0].limit.on);
     assert!(view.buses[1].limit.on);
+}
+
+#[test]
+fn a_bus_is_mono_at_its_strip_and_any_mix_in_the_equalizer_view() {
+    let mut harness = harness();
+    harness.run_steps(2);
+    harness.get_by_label("A1 mix mono").click();
+    let mixes = |view: &MixerView| [view.buses[0].mix, view.buses[1].mix];
+    let view = desk_view(&mut harness);
+    assert_eq!(mixes(&view), [MixMode::Mono, MixMode::Stereo]);
+    harness.get_by_label("A1 mix mono").click();
+    let view = desk_view(&mut harness);
+    assert_eq!(mixes(&view), [MixMode::Stereo, MixMode::Stereo]);
+
+    harness.get_by_label("EQ").click();
+    harness.run_steps(2);
+    harness.get_by_label("A2 mix swap").click_accesskit();
+    let view = desk_view(&mut harness);
+    assert_eq!(mixes(&view), [MixMode::Stereo, MixMode::Swap]);
+    // The mode it has stays on: a click on it changes nothing.
+    harness.get_by_label("A2 mix swap").click_accesskit();
+    let view = desk_view(&mut harness);
+    assert_eq!(mixes(&view), [MixMode::Stereo, MixMode::Swap]);
 }
 
 #[test]

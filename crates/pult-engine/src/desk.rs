@@ -135,6 +135,10 @@ impl EngineDesk {
                 let index = self.bus_index(bus)?;
                 self.running.apply(&Command::Eq(index, on))
             }
+            Action::BusMix { bus, mode } => {
+                let index = self.bus_index(bus)?;
+                self.running.apply(&Command::BusMix(index, mode))
+            }
             Action::BusEqBand { bus, band, change } => {
                 let index = self.bus_index(bus)?;
                 self.running.apply(&Command::EqBand(index, band, change))
@@ -410,6 +414,7 @@ impl Desk for EngineDesk {
                 eq_on: spec.eq_on,
                 eq: spec.eq,
                 eq_now_db: bus.handle.controls.eq.gains_now(),
+                mix: spec.mix,
                 limit: spec.limit,
                 monitor: spec.monitor,
                 minus: spec.minus,

@@ -30,7 +30,7 @@ pub enum Zone {
     Pan,
     /// The bus assignment buttons.
     Assign,
-    /// The filters and the polarity of an input; empty on a bus.
+    /// The filters and the polarity of an input, the mono button of a bus.
     Filter,
     /// Gate and compressor of an input, the switches of equalizer and limiter of a bus.
     Dynamics,
@@ -263,14 +263,21 @@ pub fn input_strip(index: usize, view: &MixerView) -> Element {
     }
 }
 
-/// The master strip of bus `index`: header, device, the switch of its equalizer, mute, fader with
-/// meter and numbers, readout.
+/// The master strip of bus `index`: header, device, mono, the switches of equalizer, limiter and
+/// monitor, mute and dim, fader with meter and numbers, readout.
 #[must_use]
 pub fn bus_strip(index: usize) -> Element {
     let at = |param| Some(Binding::Bus(index, param));
     let parts = vec![
         Element::part(Zone::Header, Control::Header, None),
         Element::part(Zone::Info, Control::Device, None),
+        // Mono or back to stereo; the other modes are in the equalizer view.
+        Element::toggle(
+            Zone::Filter,
+            "MONO",
+            Role::Assign,
+            Binding::Bus(index, BusParam::Mix),
+        ),
         Element::toggle(
             Zone::Dynamics,
             "EQ",
@@ -464,6 +471,7 @@ mod tests {
         assert_eq!(
             addresses,
             [
+                "bus/A1/mix",
                 "bus/A1/eq",
                 "bus/A1/limit",
                 "bus/A1/monitor",
