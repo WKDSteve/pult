@@ -9,7 +9,9 @@
 //!
 //! Right after the ring is primed the level settles where the two devices' start-up
 //! buffering puts it, often well above the target. An optional settling phase measures that
-//! offset and skips it once, instead of leaving the resampler to work it off slowly.
+//! offset and skips it once, instead of leaving the resampler to work it off slowly. A device that
+//! stutters while it starts can fill the ring beyond the hard limit before that: the first such
+//! skip after a priming belongs to the start as well and counts as no resync, every further one does.
 
 /// What one output callback does with one input's ring, in frames.
 ///
@@ -36,8 +38,8 @@ pub enum Event {
     Underrun,
     /// The ring was far too full: skipped back to the target.
     Resync,
-    /// The settling phase ended above the band: skipped `Plan::skip` frames back to the
-    /// target once.
+    /// The settling phase after a priming ended above the band, or went above the hard limit for
+    /// the first time: skipped `Plan::skip` frames back to the target.
     Aligned,
 }
 
@@ -58,6 +60,8 @@ pub struct DriftControl {
     /// Sum and count of the levels in the second half of the settling phase.
     settle_sum: f64,
     settle_count: u32,
+    /// Nothing went above the hard limit since priming. Only then is that the start's doing.
+    starting: bool,
 }
 
 impl DriftControl {
@@ -76,6 +80,7 @@ impl DriftControl {
             played: 0,
             settle_sum: 0.0,
             settle_count: 0,
+            starting: false,
         }
     }
 
@@ -143,6 +148,7 @@ impl DriftControl {
                 return (silence(needed), Event::Priming);
             }
             self.primed = true;
+            self.starting = true;
             // Start the average at the target: right after priming the level may sit on a
             // peak of the sawtooth, and starting there would steer against a mere peak.
             self.level = self.target as f64;
@@ -165,6 +171,12 @@ impl DriftControl {
             ..Plan::default()
         };
         if after > self.hard_limit() {
+            let event = if self.starting && self.played < self.settle {
+                Event::Aligned
+            } else {
+                Event::Resync
+            };
+            self.starting = false;
             self.level = self.target as f64;
             // A stalled device that catches up delivers more than one block: settle again,
             // so the rest of the burst is skipped once instead of steered off slowly.
@@ -175,7 +187,7 @@ impl DriftControl {
                 skip: after - self.target,
                 ..read
             };
-            return (plan, Event::Resync);
+            return (plan, event);
         }
         if self.played < self.settle {
             return self.settle_step(after, read);
@@ -358,6 +370,38 @@ mod tests {
         }
         assert_eq!(skipped, 200);
         assert_eq!(control.steady_error(), Some(0.0));
+    }
+
+    #[test]
+    fn a_backlog_of_the_start_is_aligned_once_and_every_further_one_is_a_resync() {
+        let mut control = DriftControl::new(100, 25).settling(100);
+        // Every callback takes 10 frames.
+        let far = 1000;
+        assert_eq!(control.plan(110, 10).1, Event::None);
+        let (plan, event) = control.plan(far, 10);
+        assert_eq!((plan.skip, event), (far - 110, Event::Aligned));
+        assert_eq!(control.steady_error(), None, "settling again");
+        // The device still stutters: that is no start any more.
+        assert_eq!(control.plan(far, 10).1, Event::Resync);
+        // The same once it was dry and primed again, up to the end of the settling phase.
+        assert_eq!(control.plan(3, 10).1, Event::Underrun);
+        for _ in 0..9 {
+            assert_eq!(control.plan(110, 10).1, Event::None);
+        }
+        assert_eq!(control.plan(far, 10).1, Event::Aligned);
+        for _ in 0..10 {
+            assert_eq!(control.plan(110, 10).1, Event::None);
+        }
+        assert_eq!(control.plan(far, 10).1, Event::Resync);
+
+        // Steady from the start on, then a burst: a resync, and so is the one that follows it.
+        let mut control = DriftControl::new(100, 25).settling(100);
+        for _ in 0..10 {
+            assert_eq!(control.plan(110, 10).1, Event::None);
+        }
+        assert_eq!(control.steady_error(), Some(0.0));
+        assert_eq!(control.plan(far, 10).1, Event::Resync);
+        assert_eq!(control.plan(far, 10).1, Event::Resync);
     }
 
     #[test]
