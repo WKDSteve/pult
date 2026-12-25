@@ -20,7 +20,7 @@ pub(crate) fn free_space(dir: &Path) -> Result<u64, String> {
     // SAFETY: statvfs returned 0, so it filled the whole of `stat`.
     let stat = unsafe { stat.assume_init() };
     // What a plain user may still use, not what root may. The fields are 32 bits wide on macOS.
-    #[allow(clippy::useless_conversion, clippy::unnecessary_cast)]
+    #[allow(clippy::cast_lossless, clippy::unnecessary_cast)]
     let (blocks, size) = (stat.f_bavail as u64, stat.f_frsize as u64);
     Ok(blocks.saturating_mul(size))
 }
