@@ -147,6 +147,7 @@ impl Running {
                 let state = if *on { "on" } else { "off" };
                 Ok(vec![format!("{}: eq {state}", self.buses[*bus].name)])
             }
+            Command::Record(bus, on) => self.record_bus(*bus, *on),
             Command::BusMix(bus, mode) => Ok(self.set_mix(*bus, *mode)),
             Command::Limit(bus, change) => self.change_limit(*bus, *change),
             Command::EqBand(bus, band, change) => {
@@ -1225,6 +1226,9 @@ impl Running {
                 let _ = write!(line, "  delay {:.1} ms", spec.delay_ms);
             }
             line.push_str(&self.latency_summary(index));
+            if let Some(recording) = self.recording(index) {
+                let _ = write!(line, "  REC {} {}", recording.length(), recording.file);
+            }
             if let Some(backup) = &spec.backup {
                 let _ = write!(line, "  backup {}", quoted(backup));
             }

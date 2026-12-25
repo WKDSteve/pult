@@ -30,7 +30,7 @@ pub enum Zone {
     Pan,
     /// The bus assignment buttons.
     Assign,
-    /// The filters and the polarity of an input, the mono button of a bus.
+    /// The filters and the polarity of an input, the mono and the record button of a bus.
     Filter,
     /// Gate and compressor of an input, the switches of equalizer and limiter of a bus.
     Dynamics,
@@ -278,6 +278,13 @@ pub fn bus_strip(index: usize) -> Element {
             Role::Assign,
             Binding::Bus(index, BusParam::Mix),
         ),
+        // Its text is the length of the recording while there is one.
+        Element::toggle(
+            Zone::Filter,
+            "REC",
+            Role::Mute,
+            Binding::Bus(index, BusParam::Record),
+        ),
         Element::toggle(
             Zone::Dynamics,
             "EQ",
@@ -472,6 +479,7 @@ mod tests {
             addresses,
             [
                 "bus/A1/mix",
+                "bus/A1/rec",
                 "bus/A1/eq",
                 "bus/A1/limit",
                 "bus/A1/monitor",

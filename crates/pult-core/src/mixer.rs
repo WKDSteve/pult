@@ -809,6 +809,8 @@ pub struct Mixer {
     opening: bool,
     /// Where the output goes to be measured for loudness, off this thread.
     loudness: Option<crate::loudness::LoudnessTap>,
+    /// Where the output goes to be recorded, off this thread.
+    tape: Option<crate::tape::TapeTap>,
     /// The last factor of the chain: 1 while the route plays, down to 0 when it leaves.
     end: Ramp,
     /// What `end` aims at: [`BusControls::leaving`] as the latest callback saw it.
@@ -842,6 +844,7 @@ impl Mixer {
             stats: Arc::clone(&handle.stats),
             opening: false,
             loudness: None,
+            tape: None,
             end: Ramp::new(rate, 1.0),
             leaving: false,
         };
@@ -943,6 +946,9 @@ impl Mixer {
         if let Some(tap) = &mut self.loudness {
             tap.feed(out, self.out_channels);
         }
+        if let Some(tape) = &mut self.tape {
+            tape.feed(out, self.out_channels);
+        }
     }
 
     /// The end of the chain: follows [`BusControls::leaving`] in the shortest ramp and reports
@@ -979,6 +985,12 @@ impl Mixer {
     /// Hands every output from now on to a loudness meter ([`crate::loudness`]).
     pub fn set_loudness(&mut self, tap: crate::loudness::LoudnessTap) {
         self.loudness = Some(tap);
+    }
+
+    /// Hands every output from now on to a tape ([`crate::tape`]), which takes it while someone
+    /// records.
+    pub fn set_tape(&mut self, tap: crate::tape::TapeTap) {
+        self.tape = Some(tap);
     }
 }
 

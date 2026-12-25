@@ -13,7 +13,7 @@
 //! is opened again on the same rings once it is back (see `slot`).
 //!
 //! An input can also be the sound of one program (process loopback, see `process`); the
-//! Windows calls for that live in `ffi`, the only module with `unsafe` code.
+//! Windows calls for that live in `ffi`; it and `ffi_unix` are the only modules with `unsafe` code.
 
 mod alarm;
 mod convert;
@@ -21,12 +21,16 @@ mod desk;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod ffi;
+#[cfg(unix)]
+#[allow(unsafe_code)]
+mod ffi_unix;
 mod live;
 mod offline;
 mod presence;
 mod process;
 pub mod profile;
 mod record;
+mod recorder;
 mod roundtrip;
 #[cfg(not(windows))]
 pub mod session;
@@ -656,6 +660,8 @@ pub struct RouteSpec {
     pub pfl: bool,
     /// The VCA groups over its inputs and buses.
     pub vcas: Vec<VcaSpec>,
+    /// The folder recordings go to, as a full path; `None` for `pult` in the user's music.
+    pub record_dir: Option<String>,
 }
 
 impl RouteSpec {
@@ -1031,6 +1037,11 @@ pub enum Change {
         /// Which bus, which device and why.
         reason: String,
     },
+    /// The recording of a bus ended by itself; what it has stays.
+    Recording {
+        /// The bus, how far the recording got, where it is and why it ended.
+        reason: String,
+    },
     /// The device's callback thread has no realtime priority: Windows refused it, and pult
     /// cannot ask for it elsewhere yet. It plays, but heavy load (a build on every core) can make
     /// it drop out.
@@ -1054,6 +1065,7 @@ impl fmt::Display for Change {
             Self::Backup { label, device } => {
                 write!(f, "{label}: {device} plays instead until it is back")
             }
+            Self::Recording { reason } => f.write_str(reason),
             Self::NoBackup { reason } => write!(f, "{reason}; it plays without a backup"),
             Self::Slow { label } => write!(
                 f,
@@ -1089,6 +1101,8 @@ pub struct Running {
     /// The loudness meters of the buses; `None` for a route rendered without devices, whose
     /// meters the caller drains.
     _loudness: Option<LoudnessThread>,
+    /// The recorder of every bus; it records only when asked to.
+    recorders: Vec<recorder::Recorder>,
     /// The dim switch of every bus; not part of the spec, a route starts undimmed.
     dim: Vec<bool>,
     /// Someone talks: the talkback microphones are open and the monitor buses dimmed.
@@ -1118,6 +1132,8 @@ impl Drop for Running {
         if self.host.is_some() {
             self.leave();
         }
+        // The fade is on the recordings; their files are closed before the route is gone.
+        self.end_recordings();
     }
 }
 
@@ -1213,6 +1229,7 @@ impl Running {
                 self.look_for_own(index, now, &mut changes);
             }
         }
+        changes.extend(self.ended_recordings());
         changes
     }
 
@@ -2051,6 +2068,7 @@ pub fn start(spec: &RouteSpec) -> Result<Running, Error> {
     }
     let mut buses = Vec::with_capacity(spec.buses.len());
     let mut meters = Vec::with_capacity(spec.buses.len());
+    let mut recorders = Vec::with_capacity(spec.buses.len());
     for ((bus, found), mixer_inputs) in spec.buses.iter().zip(found_buses).zip(bus_inputs) {
         let (device, config) = found.device;
         let channels = usize::from(config.channels());
@@ -2067,6 +2085,7 @@ pub fn start(spec: &RouteSpec) -> Result<Running, Error> {
             Err(_) => None,
         };
         set_up_bus(&handle, spec, buses.len());
+        recorders.push(recorder::attach(&mut mixer, channels, sample_rate));
         let mut slot = Slot::new(Role::Output, &bus.device, Feed::Bus(Box::new(mixer)), now);
         slot.backup.clone_from(&bus.backup);
         slot.on_backup = found.on_backup;
@@ -2093,6 +2112,7 @@ pub fn start(spec: &RouteSpec) -> Result<Running, Error> {
         xruns: Arc::new(Counter::default()),
         spec: spec.clone(),
         _loudness: LoudnessThread::start(meters),
+        recorders,
         dim: vec![false; spec.buses.len()],
         talk: false,
         alarm: alarm::Alarm::watching(),
@@ -2519,6 +2539,7 @@ mod tests {
             scenes: Vec::new(),
             pfl: false,
             vcas: Vec::new(),
+            record_dir: None,
         }
     }
 

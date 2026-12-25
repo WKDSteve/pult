@@ -281,6 +281,9 @@ enum Param {
     Scene(String),
 }
 
+/// Why no controller records: a note that comes by must not start or end a recording.
+const RECORD_BY_HAND: &str = "a recording is started and ended by hand, not over MIDI";
+
 /// Why a parameter whose value is a word cannot be learned.
 fn no_control_says(target: &str) -> String {
     format!("{target} is a word, which no control can say")
@@ -315,6 +318,7 @@ impl Param {
                 Self::Knob(binding, multiband_span(param))
             }
             Binding::Bus(_, BusParam::Mix) => return Err(no_control_says(target)),
+            Binding::Bus(_, BusParam::Record) => return Err(RECORD_BY_HAND.to_owned()),
             Binding::Bus(_, BusParam::CompHpf) => {
                 Self::Knob(binding, Span::octaves(crate::buscomp::HPF_HZ))
             }
@@ -1044,8 +1048,12 @@ mod tests {
             Param::of("bus/A1/eq", &view),
             Ok(Param::Switch(_))
         ));
-        let why = Param::of("bus/A1/eq/2/kind", &view).expect_err("a word");
-        assert!(why.contains("no control can say"), "{why}");
+        for word in ["bus/A1/eq/2/kind", "bus/A1/mix"] {
+            let why = Param::of(word, &view).expect_err("a word");
+            assert!(why.contains("no control can say"), "{why}");
+        }
+        let why = Param::of("bus/A1/rec", &view).expect_err("by hand only");
+        assert!(why.contains("by hand"), "{why}");
     }
 
     #[test]

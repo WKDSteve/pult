@@ -1,6 +1,7 @@
 //! Recordings as WAV bytes: what a measurement writes down and reads again.
 //!
-//! Written is always 32-bit float, the format pult mixes in. Read are 32-bit float and 16, 24 and
+//! A measurement is written as 32-bit float, the format pult mixes in; the recorder of a bus writes
+//! 24-bit integers and its own header ([`header_24`], [`to_24`]). Read are 32-bit float and 16, 24 and
 //! 32-bit integers (plain and `WAVE_FORMAT_EXTENSIBLE`), so a recording made with another program
 //! can be judged too. Nothing here touches a file: bytes in, bytes out.
 
@@ -112,6 +113,51 @@ impl Wav {
     }
 }
 
+/// Bytes of a 24-bit sample.
+pub const BYTES_24: usize = 3;
+
+/// Bytes before the sound in a file that begins with [`header_24`].
+pub const HEADER_LEN: usize = 44;
+
+/// What stands before `data_len` bytes of 24-bit sound in a WAV file.
+#[must_use]
+pub fn header_24(sample_rate: u32, channels: u16, data_len: u32) -> [u8; HEADER_LEN] {
+    let block = channels.saturating_mul(3);
+    let byte_rate = sample_rate.saturating_mul(u32::from(block));
+    // The rest of the header, and the byte that pads the data to an even length.
+    let riff_len = data_len.saturating_add(36 + data_len % 2);
+    let mut bytes = [0; HEADER_LEN];
+    let mut at = 0;
+    let mut put = |part: &[u8]| {
+        bytes[at..at + part.len()].copy_from_slice(part);
+        at += part.len();
+    };
+    put(b"RIFF");
+    put(&riff_len.to_le_bytes());
+    put(b"WAVEfmt ");
+    put(&16_u32.to_le_bytes());
+    put(&PCM.to_le_bytes());
+    put(&channels.to_le_bytes());
+    put(&sample_rate.to_le_bytes());
+    put(&byte_rate.to_le_bytes());
+    put(&block.to_le_bytes());
+    put(&24_u16.to_le_bytes());
+    put(b"data");
+    put(&data_len.to_le_bytes());
+    bytes
+}
+
+/// `sample` (full scale at 1, cut there) as 24-bit little endian.
+#[must_use]
+pub fn to_24(sample: f32) -> [u8; BYTES_24] {
+    #[allow(clippy::cast_possible_truncation)] // In range after the clamp; a NaN becomes 0.
+    let value = (f64::from(sample) * 8_388_608.0)
+        .round()
+        .clamp(-8_388_608.0, 8_388_607.0) as i32;
+    let [low, middle, high, _] = value.to_le_bytes();
+    [low, middle, high]
+}
+
 fn u16_at(bytes: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([bytes[at], bytes[at + 1]])
 }
@@ -208,6 +254,25 @@ mod tests {
         assert_eq!(Wav::decode(&pcm24).expect("reads").samples, [0.5, -0.5]);
         let pcm32 = file(&fmt(PCM, 1, 48_000, 32), &[0, 0, 0, 0x40, 0, 0, 0, 0xC0]);
         assert_eq!(Wav::decode(&pcm32).expect("reads").samples, [0.5, -0.5]);
+    }
+
+    #[test]
+    fn a_24_bit_file_reads_back_to_the_last_bit() {
+        let samples = [0.0, 0.5, -0.5, 1.0, -1.0, 2.0, f32::NAN, 1.0 / 8_388_608.0];
+        let mut bytes = header_24(44_100, 2, 24).to_vec();
+        for sample in samples {
+            bytes.extend_from_slice(&to_24(sample));
+        }
+        assert_eq!(u32_at(&bytes, 4) as usize, bytes.len() - 8);
+        let wav = Wav::decode(&bytes).expect("reads");
+        assert_eq!((wav.sample_rate, wav.channels), (44_100, 2));
+        let top = 8_388_607.0 / 8_388_608.0;
+        assert_eq!(
+            wav.samples,
+            [0.0, 0.5, -0.5, top, -1.0, top, 0.0, 1.0 / 8_388_608.0]
+        );
+        // One mono sample is an odd number of bytes: one more pads it.
+        assert_eq!(u32_at(&header_24(48_000, 1, 3), 4), 36 + 3 + 1);
     }
 
     #[test]

@@ -97,6 +97,7 @@ impl Offline {
         let mut mixers = Vec::with_capacity(spec.buses.len());
         let mut buses = Vec::with_capacity(spec.buses.len());
         let mut meters = Vec::with_capacity(spec.buses.len());
+        let mut recorders = Vec::with_capacity(spec.buses.len());
         for (bus, mixer_inputs) in spec.buses.iter().zip(bus_inputs) {
             let (mut mixer, handle) = Mixer::new(mixer_inputs, channels);
             let loudness = match pult_core::loudness(channels, rate, 2.0) {
@@ -108,6 +109,7 @@ impl Offline {
                 Err(_) => None,
             };
             set_up_bus(&handle, spec, buses.len());
+            recorders.push(crate::recorder::attach(&mut mixer, channels, rate));
             // What `start` and the slot of the bus do before its first callback.
             mixer.suspend();
             mixer.resume(channels);
@@ -131,6 +133,7 @@ impl Offline {
             xruns: Arc::new(Counter::default()),
             spec: spec.clone(),
             _loudness: None,
+            recorders,
             dim: vec![false; spec.buses.len()],
             talk: false,
             alarm: crate::alarm::Alarm::silent(),

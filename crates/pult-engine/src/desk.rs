@@ -101,6 +101,12 @@ impl EngineDesk {
 
     /// What the route does itself: every action but the three of the desk (solo, the meter
     /// point, saving a profile).
+    /// Applies the command for bus `bus`, if there is one.
+    fn at_bus(&mut self, bus: usize, command: impl FnOnce(usize) -> Command) -> Reply {
+        let index = self.bus_index(bus)?;
+        self.running.apply(&command(index))
+    }
+
     fn route_action(&mut self, action: Action) -> Reply {
         match action {
             Action::InputGain { input, db, ramp_ms } => {
@@ -135,10 +141,8 @@ impl EngineDesk {
                 let index = self.bus_index(bus)?;
                 self.running.apply(&Command::Eq(index, on))
             }
-            Action::BusMix { bus, mode } => {
-                let index = self.bus_index(bus)?;
-                self.running.apply(&Command::BusMix(index, mode))
-            }
+            Action::BusRecord { bus, on } => self.at_bus(bus, |bus| Command::Record(bus, on)),
+            Action::BusMix { bus, mode } => self.at_bus(bus, |bus| Command::BusMix(bus, mode)),
             Action::BusEqBand { bus, band, change } => {
                 let index = self.bus_index(bus)?;
                 self.running.apply(&Command::EqBand(index, band, change))
@@ -362,6 +366,17 @@ fn farther(a: f32, b: f32) -> f32 {
     if b.abs() > a.abs() { b } else { a }
 }
 
+fn kind_of(change: &Change) -> EventKind {
+    match change {
+        Change::Lost { .. } => EventKind::Lost,
+        // The bus is heard again, on whichever device.
+        Change::Back { .. } | Change::Backup { .. } => EventKind::Back,
+        Change::Refused { .. } | Change::NoBackup { .. } => EventKind::Refused,
+        Change::Slow { .. } => EventKind::Slow,
+        Change::Recording { .. } => EventKind::Recording,
+    }
+}
+
 impl Desk for EngineDesk {
     fn view(&mut self) -> MixerView {
         let elapsed = self.start.elapsed();
@@ -371,13 +386,7 @@ impl Desk for EngineDesk {
             .into_iter()
             .map(|change| EventView {
                 elapsed,
-                kind: match change {
-                    Change::Lost { .. } => EventKind::Lost,
-                    // The bus is heard again, on whichever device.
-                    Change::Back { .. } | Change::Backup { .. } => EventKind::Back,
-                    Change::Refused { .. } | Change::NoBackup { .. } => EventKind::Refused,
-                    Change::Slow { .. } => EventKind::Slow,
-                },
+                kind: kind_of(&change),
                 text: change.to_string(),
             })
             .collect();
@@ -415,6 +424,7 @@ impl Desk for EngineDesk {
                 eq: spec.eq,
                 eq_now_db: bus.handle.controls.eq.gains_now(),
                 mix: spec.mix,
+                recording: running.recording(index),
                 limit: spec.limit,
                 monitor: spec.monitor,
                 minus: spec.minus,

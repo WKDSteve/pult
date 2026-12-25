@@ -376,6 +376,20 @@ pult run --profile meinprofil.toml --log abend.csv
   knackt. Während des Laufs `mix A1 mono`, im Fenster der Knopf **MONO** im Buszug und alle fünf in der Ansicht **EQ**
   oben beim Bus, von außen `bus/<name>/mix`. Ein Bus mit einem Kanal hat nichts zu mischen, bei mehr als zwei Kanälen
   betrifft es die ersten beiden.
+- **Aufnahme je Bus:** `rec A1 on` nimmt auf, was der Bus spielt, `rec A1 off` beendet es, im Fenster der Knopf **REC** im
+  Buszug. Solange aufgenommen wird, zeigt der Knopf rot die Länge und die Kopfzeile **REC**. Aufgenommen wird, was zum
+  Gerät geht, also hinter Fader, Limiter und Verzögerung; ein stummer Bus ergibt Stille. Die Datei ist eine WAV-Datei mit
+  24 Bit in der Rate des Busses, heißt nach Bus, Datum und Uhrzeit und liegt im Ordner `pult` in deiner Musik oder in
+  `record_dir` (ganz oben im Profil, ein voller Pfad). Gibt es den Musikordner nicht oder ist der Ordner nicht beschreibbar,
+  sagt pult das und nimmt nicht auf. Eine vorhandene Datei wird nie überschrieben. Zum Start müssen 2 GB frei sein, unter
+  1 GB endet die Aufnahme von selbst mit einer Meldung in der Ansicht **Events**, und was da ist, bleibt. Ist eine Datei
+  voll (4 GB, bei 48 kHz stereo gut 4 Stunden) oder kommt der Bus mit anderer Kanalzahl zurück, geht es in einer zweiten
+  weiter (`… part 2.wav`). Kommt die Platte nicht nach, steht an der Stelle Stille, und pult nennt ihre Länge; der Ton
+  selbst wartet nie auf die Platte. Solange der Bus kein Gerät hat, spielt er nichts, und die Aufnahme steht.
+  Eine Aufnahme startet nur von Hand am PC: nicht beim Start, nicht aus Profil, Szene oder MIDI; die Seite auf dem Handy
+  zeigt sie und kann sie beenden (`bus/<name>/rec`). Endet pult, wird die Datei sauber geschlossen, ohne Rückfrage. Wird pult
+  hart beendet, auch beim Herunterfahren des PCs, ist sie trotzdem lesbar, es fehlt höchstens etwa die letzte halbe
+  Sekunde.
 - **Verzögerung je Bus:** `delay_ms = 0..250` hält einen Bus zurück, etwa wenn Lautsprecher und Kopfhörer dieselbe Mischung
   spielen, die Lautsprecher aber später ankommen (oder umgekehrt). Sie sitzt hinter dem Limiter, Meter und Loudness sehen
   also, was das Gerät spielt. Eine neue Verzögerung springt nicht, sie blendet in 5 ms über. Während des Laufs `delay A1 12`
