@@ -47,6 +47,7 @@ pub mod stage;
 pub mod strip;
 pub mod tape;
 pub mod tone;
+pub mod tracks;
 pub mod vca;
 pub mod view;
 pub mod wav;
