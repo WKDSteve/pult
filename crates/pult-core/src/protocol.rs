@@ -10,6 +10,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::binding::{BandParam, Binding, BusParam, InputParam, Value, VcaParam};
+use crate::busmix::MixMode;
 use crate::control::{Command, Target};
 use crate::eq::{Band, BandChange, BandKind};
 use crate::limiter::{LimitChange, LimitSettings};
@@ -295,6 +296,10 @@ pub struct BusState {
     /// from a run older than dynamic bands.
     #[serde(default)]
     pub eq_now_db: Vec<f32>,
+    /// What it does with its two sides: `stereo`, `mono`, `left`, `right` or `swap`; left out while
+    /// it is stereo.
+    #[serde(default, skip_serializing_if = "MixMode::is_stereo")]
+    pub mix: MixMode,
     /// Its limiter, as the fields `limit_on`, `limit_db` and `limit_lookahead_ms`; off and zero
     /// from a run older than limiters ([`LimitSettings::OLDER_RUN`]).
     #[serde(flatten)]
@@ -564,6 +569,7 @@ impl BusState {
             eq_on: bus.eq_on,
             eq: bus.eq.to_vec(),
             eq_now_db: bus.eq_now_db.to_vec(),
+            mix: bus.mix,
             limit: bus.limit,
             monitor: bus.monitor,
             minus: bus.minus.map(|input| input + 1),
@@ -826,6 +832,7 @@ fn set_of(command: &Command) -> Option<(Place, String, OpValue, u32)> {
             &format!("mb/{}", change.param().word()),
             Number(change.number()),
         ),
+        Command::BusMix(to, mode) => at(Bus(to), "mix", OpValue::Word(mode.word().to_owned())),
         Command::BusDelay(to, ms) => at(Bus(to), "delay", Number(ms)),
         Command::Monitor(to, on) => at(Bus(to), "monitor", Switch(on)),
         Command::Dim(to, on) => at(Bus(to), "dim", Switch(on)),
@@ -1079,6 +1086,14 @@ fn value_for(binding: Binding, value: &OpValue, address: &str) -> Result<Value, 
         ) => limit(LimitChange::Ceiling(wants_number(*db)?)).map(|_| Value::Ceiling(*db)),
         (Binding::Bus(_, BusParam::LimitLookahead), OpValue::Number(ms)) => {
             limit(LimitChange::Lookahead(wants_number(*ms)?)).map(|_| Value::Lookahead(*ms))
+        }
+        (Binding::Bus(_, BusParam::Mix), value) => {
+            let mode = match value {
+                OpValue::Word(word) => MixMode::from_word(word),
+                _ => None,
+            };
+            mode.map(Value::Mix)
+                .ok_or_else(|| format!("{address} takes {}", MixMode::WORDS))
         }
         (binding, OpValue::Switch(on)) if is_switch(binding) => Ok(Value::Switch(*on)),
         (binding, _) if is_switch(binding) => Err(format!("{address} takes true or false")),
@@ -1714,6 +1729,38 @@ mod tests {
             }
         );
         assert_eq!(serde_json::to_value(&read).expect("to JSON"), older);
+    }
+
+    #[test]
+    fn the_mix_of_a_bus_is_a_word() {
+        assert_eq!(
+            action(r#"{"op":"set","address":"bus/A2/mix","value":"swap"}"#),
+            Ok(Action::BusMix {
+                bus: 1,
+                mode: MixMode::Swap
+            })
+        );
+        for value in [r#""surround""#, "true", "1"] {
+            let refused = action(&format!(
+                r#"{{"op":"set","address":"bus/A2/mix","value":{value}}}"#
+            ));
+            let why = refused.expect_err("no mix");
+            assert!(why.ends_with("bus/A2/mix takes stereo, mono, left, right or swap"));
+        }
+        let mut view = view();
+        view.buses[1].mix = MixMode::Mono;
+        let state = State::new(&view, Vec::new());
+        let sent = Op::of_command(&crate::control::Command::BusMix(1, MixMode::Left), &state);
+        let sent = serde_json::to_value(sent.expect("something to send")).expect("to JSON");
+        assert_eq!(sent["address"], "bus/A2/mix");
+        assert_eq!(sent["value"], "left");
+
+        // Left out while it is stereo, as a run older than this leaves it out.
+        let json = serde_json::to_value(&state).expect("to JSON");
+        assert!(json["buses"][0].get("mix").is_none());
+        assert_eq!(json["buses"][1]["mix"], "mono");
+        let read: State = serde_json::from_value(json).expect("from JSON");
+        assert_eq!(read, state);
     }
 
     #[test]

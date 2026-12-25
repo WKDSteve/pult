@@ -271,6 +271,7 @@ fn shown(state: &State) -> Vec<String> {
         if !bus.eq.is_empty() {
             line.push_str(&pult_core::view::eq_summary(bus.eq_on, &bus.eq));
         }
+        line.push_str(&bus.mix.summary());
         // A run older than limiters has no ceiling: nothing to say of it either.
         if bus.limit != pult_core::view::LimitSettings::OLDER_RUN {
             line.push_str(&bus.limit.summary());

@@ -67,6 +67,7 @@
 
 use std::fmt;
 
+use crate::busmix::MixMode;
 use crate::deess::DeessChange;
 use crate::duck::DuckChange;
 use crate::eq::{BandChange, BandKind, EQ_BANDS};
@@ -130,6 +131,8 @@ pub enum Command {
     BusCompHpf(usize, f32),
     /// Changes one setting of the multiband compressor of a bus.
     Multiband(usize, MultibandChange),
+    /// Sets what a bus does with its two sides.
+    BusMix(usize, MixMode),
     /// Sets the delay of a bus in milliseconds.
     BusDelay(usize, f32),
     /// Changes one setting of the channel strip of an input.
@@ -220,6 +223,9 @@ mb <bus> low|mid|high <0..10>
                      the multiband compressor of a bus: one knob per band, so a loud bass no
                      longer turns the voices down (mb A1 low 4, mb A1 mid off); mb <bus> split
                      low|high <Hz> moves the corners, 60 to 1000 and 1000 to 10000
+mix <bus> stereo|mono|left|right|swap
+                     what the bus does with its two sides (mix A1 mono): mono is (L+R)/2 on both,
+                     so it can get quieter, left and right put one side on both
 dim <bus> on|off     turn a bus down by its dim level, 20 dB at first; dim <bus> <dB> sets
                      the level, 0 to 60
 talkback <input> on|off
@@ -383,6 +389,7 @@ pub fn parse<S: AsRef<str>>(
         "monitor" => monitor(rest, names),
         "dim" | "talkback" | "talk" | "pfl" => monitoring(&keyword.to_lowercase(), rest, names),
         "automix" => automix(rest, names),
+        "mix" => bus_mix(rest, names),
         "mb" | "multiband" => multiband(rest, names),
         "duck" => duck(rest, names),
         "sidechain" => sidechain(rest, names),
@@ -773,6 +780,21 @@ fn monitor<S: AsRef<str>>(rest: &[&str], names: Names<'_, S>) -> Result<Command,
     match target(&bus.join(" "), names)? {
         Target::Bus(index) => Ok(Command::Monitor(index, on)),
         Target::Input(_) => error("monitor works on buses only"),
+    }
+}
+
+/// `mix <bus> stereo|mono|left|right|swap`; the bus may have several words.
+fn bus_mix<S: AsRef<str>>(rest: &[&str], names: Names<'_, S>) -> Result<Command, ParseError> {
+    let usage = "usage: mix <bus> stereo|mono|left|right|swap";
+    let Some((word, bus)) = rest.split_last().filter(|(_, bus)| !bus.is_empty()) else {
+        return error(usage);
+    };
+    let Some(mode) = MixMode::from_word(word) else {
+        return error(format!("\"{word}\" is no mix; {usage}"));
+    };
+    match target(&bus.join(" "), names)? {
+        Target::Bus(index) => Ok(Command::BusMix(index, mode)),
+        Target::Input(_) => error("mix works on buses only; an input has width"),
     }
 }
 
@@ -1194,6 +1216,8 @@ mod tests {
         assert_eq!(ok("comp b2 off"), Command::BusComp(1, 0.0));
         assert_eq!(ok("comp A1 mix 40"), Command::BusCompMix(0, 40.0));
         assert_eq!(ok("COMP b2 HPF 120"), Command::BusCompHpf(1, 120.0));
+        assert_eq!(ok("mix A1 mono"), Command::BusMix(0, MixMode::Mono));
+        assert_eq!(ok("MIX b2 Swap"), Command::BusMix(1, MixMode::Swap));
         assert_eq!(ok("delay A1 12.5"), Command::BusDelay(0, 12.5));
         assert_eq!(ok("delay b2 off"), Command::BusDelay(1, 0.0));
         assert_eq!(

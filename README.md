@@ -25,6 +25,7 @@ Ein virtueller Audio-Mixer für Windows, in Rust: mischt den Ton von Programmen,
 | De-Esser je Eingang: nur das Band der Zischlaute geht zurück, solange es über der Schwelle liegt (`deess 1 -30`, `deess 1 freq 7000`, `deess_db = -30` im Profil; Zeile DE-ESS in der Ansicht EQ) | fertig |
 | Bus-Kompressor auf der Summe mit Parallel-Mix und Sidechain-Hochpass (`comp A1 3`, `comp A1 mix 50`, Spalte COMPRESSOR in der EQ-Ansicht) | fertig |
 | Multiband-Kompressor je Bus: drei Bänder mit Linkwitz-Riley-Weichen, je Band ein Regler (`mb A1 low 4`, Spalte MULTIBAND in der EQ-Ansicht) | fertig |
+| Mono und Seiten je Bus: Summe auf beide Seiten, eine Seite auf beide oder getauscht (`mix A1 mono`, **MONO** im Buszug, alle fünf in der EQ-Ansicht) | fertig |
 | Loudness je Bus nach EBU R128 (LUFS momentary/short-term/integrated, LRA, True Peak), unter dem Bus-Fader und im Zustand | fertig |
 | Mix-Minus (N-1): ein Bus für einen Anrufer hört alles außer dessen Stimme (`minus = 2` am Bus) | fertig |
 | PFL/AFL: Solo hört auf dem Monitor-Bus wahlweise vor dem Fader, unabhängig von Fader, Mute und Routing (`pfl on`, **SOLO** in der Kopfzeile) | fertig |

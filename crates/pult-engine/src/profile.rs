@@ -23,6 +23,8 @@
 //! comp = 0                     # optional, 0 (off) to 10: the bus compressor on the sum
 //! comp_mix = 100               # optional, 0 (dry) to 100 (all compressed): parallel compression
 //! comp_hpf_hz = 20             # optional, 20 to 500: the sidechain filter, keeps bass from pumping
+//! mix = "stereo"               # optional: stereo, mono ((L+R)/2 on both sides, so it can get
+//!                              # quieter), left, right (one side on both) or swap
 //! dim_db = 20                  # optional, 0 to 60: how far `dim` (and talking, on a monitor bus)
 //!                              # turns it down
 //! mb_low = 0                   # optional, 0 (off) to 10: the low band of the multiband compressor;
@@ -115,7 +117,7 @@
 //!
 //! [[scene.bus]]
 //! bus = "A1"
-//! mute = false                 # also gain_db, eq_on
+//! mute = false                 # also gain_db, eq_on, mix
 //!
 //! [[scene.bus.eq]]             # one band of this bus's equalizer
 //! band = 2
@@ -133,6 +135,7 @@ use toml::Spanned;
 
 use std::fmt::Write as _;
 
+use pult_core::busmix::MixMode;
 use pult_core::deess::DeessSettings;
 use pult_core::duck::{DuckChange, DuckSettings};
 use pult_core::eq::BandChange;
@@ -283,6 +286,7 @@ struct SceneBusEntry {
     gain_db: Option<f32>,
     mute: Option<bool>,
     eq_on: Option<bool>,
+    mix: Option<MixMode>,
     #[serde(default)]
     eq: Vec<EqEntry>,
 }
@@ -308,6 +312,8 @@ struct BusEntry {
     comp: f32,
     comp_mix: Option<f32>,
     comp_hpf_hz: Option<f32>,
+    #[serde(default)]
+    mix: MixMode,
     #[serde(default)]
     mb_low: f32,
     #[serde(default)]
@@ -766,7 +772,12 @@ fn scene(entry: SceneEntry, route: &RouteSpec) -> Result<SceneSpec, ProfileError
             check_gain(&place, gain_db)?;
         }
         let eq = scene_bands(&place, bus.eq)?;
-        if bus.gain_db.is_none() && bus.mute.is_none() && bus.eq_on.is_none() && eq.is_empty() {
+        if bus.gain_db.is_none()
+            && bus.mute.is_none()
+            && bus.eq_on.is_none()
+            && bus.mix.is_none()
+            && eq.is_empty()
+        {
             return fail(format!("{place} changes nothing"));
         }
         scene_buses.push(SceneBus {
@@ -774,6 +785,7 @@ fn scene(entry: SceneEntry, route: &RouteSpec) -> Result<SceneSpec, ProfileError
             gain_db: bus.gain_db,
             muted: bus.mute,
             eq_on: bus.eq_on,
+            mix: bus.mix,
             eq,
         });
     }
@@ -999,6 +1011,7 @@ fn buses(entries: Vec<BusEntry>) -> Result<Vec<BusSpec>, ProfileError> {
             comp,
             comp_mix,
             comp_hpf_hz,
+            mix: entry.mix,
             multiband,
             dim_db,
             delay_ms,
@@ -1196,6 +1209,9 @@ fn render_comp(text: &mut String, bus: &BusSpec) {
             let _ = writeln!(text, "{key} = {value}");
         }
     }
+    if !bus.mix.is_stereo() {
+        let _ = writeln!(text, "mix = \"{}\"", bus.mix.word());
+    }
     if bus.dim_db != pult_core::view::DEFAULT_DIM_DB {
         let _ = writeln!(text, "dim_db = {}", bus.dim_db);
     }
@@ -1318,6 +1334,9 @@ fn render_scene(text: &mut String, spec: &RouteSpec, scene: &SceneSpec) {
         render_changes(text, bus.gain_db, None, bus.muted);
         if let Some(on) = bus.eq_on {
             let _ = writeln!(text, "eq_on = {on}");
+        }
+        if let Some(mode) = bus.mix {
+            let _ = writeln!(text, "mix = \"{}\"", mode.word());
         }
         for settings in bus.eq.chunk_by(|a, b| a.0 == b.0) {
             let _ = write!(text, "\n[[scene.bus.eq]]\nband = {}\n", settings[0].0 + 1);
@@ -1665,6 +1684,10 @@ fn set_bus(table: &mut Table, bus: &BusSpec) {
     }
     set_number_from(table, "dim_db", bus.dim_db, pult_core::view::DEFAULT_DIM_DB);
     set_number_from(table, "delay_ms", bus.delay_ms, 0.0);
+    // Stereo unless the file says otherwise.
+    if table.get("mix").and_then(Item::as_str).unwrap_or("stereo") != bus.mix.word() {
+        set(table, "mix", bus.mix.word().into());
+    }
     match bus.minus {
         Some(input) => {
             let number = i64::try_from(input + 1).unwrap_or(i64::MAX);
@@ -2557,6 +2580,7 @@ mod tests {
                         gain_db: Some(-6.0),
                         muted: Some(true),
                         eq_on: None,
+                        mix: None,
                         eq: Vec::new(),
                     }],
                 },
@@ -2570,6 +2594,7 @@ mod tests {
                         gain_db: Some(3.0),
                         muted: None,
                         eq_on: None,
+                        mix: None,
                         eq: Vec::new(),
                     }],
                 },

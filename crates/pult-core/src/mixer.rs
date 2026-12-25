@@ -224,6 +224,8 @@ pub struct BusControls {
     pub comp: crate::buscomp::BusCompControls,
     /// The multiband compressor behind the bus compressor; off at first.
     pub multiband: crate::multiband::MultibandControls,
+    /// What happens to its two sides, behind the multiband and before the gain; stereo at first.
+    pub mix: crate::busmix::MixControls,
     /// The delay, behind the limiter; none at first.
     pub delay: crate::busdelay::BusDelayControls,
     /// Whether solo acts on this bus: on every bus while the route has no monitor bus, else
@@ -249,6 +251,7 @@ impl Default for BusControls {
             delay: crate::busdelay::BusDelayControls::default(),
             comp: crate::buscomp::BusCompControls::default(),
             multiband: crate::multiband::MultibandControls::default(),
+            mix: crate::busmix::MixControls::default(),
             solo_here: AtomicBool::new(true),
             pfl: AtomicBool::new(false),
             leaving: AtomicBool::new(false),
@@ -800,6 +803,8 @@ pub struct Mixer {
     comp: Box<crate::buscomp::BusCompressor>,
     /// The multiband compressor behind it. Boxed: its buffers and filters are large.
     multiband: Box<crate::multiband::Multiband>,
+    /// What happens to the two sides behind that.
+    mix: crate::busmix::BusMix,
     /// Resumed, and no callback yet: the next one opens the rings.
     opening: bool,
     /// Where the output goes to be measured for loudness, off this thread.
@@ -830,6 +835,7 @@ impl Mixer {
             delay: Box::new(crate::busdelay::BusDelay::new(rate, out_channels)),
             comp: Box::new(crate::buscomp::BusCompressor::new(rate)),
             multiband: Box::new(crate::multiband::Multiband::new(rate)),
+            mix: crate::busmix::BusMix::new(rate),
             inputs,
             out_channels,
             controls: Arc::clone(&handle.controls),
@@ -861,6 +867,7 @@ impl Mixer {
         self.out_channels = out_channels;
         self.gain.start_over();
         self.eq.start_over();
+        self.mix.start_over();
         self.limiter.prepare(out_channels);
         self.delay.prepare(out_channels);
         self.opening = true;
@@ -902,6 +909,7 @@ impl Mixer {
             .process(&self.controls.comp, out, self.out_channels);
         self.multiband
             .process(&self.controls.multiband, out, self.out_channels);
+        self.mix.process(&self.controls.mix, out, self.out_channels);
         let sounding = !self.controls.muted.load(Ordering::Acquire);
         let fade_ms = self.controls.fade_ms.load(Ordering::Relaxed);
         self.gain

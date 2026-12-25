@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
+use pult_core::busmix::MixMode;
 use pult_core::control::{Command, HELP, Target, search_name};
 use pult_core::limiter::LimitChange;
 use pult_core::vca::{self, VcaChange};
@@ -146,6 +147,7 @@ impl Running {
                 let state = if *on { "on" } else { "off" };
                 Ok(vec![format!("{}: eq {state}", self.buses[*bus].name)])
             }
+            Command::BusMix(bus, mode) => Ok(self.set_mix(*bus, *mode)),
             Command::Limit(bus, change) => self.change_limit(*bus, *change),
             Command::EqBand(bus, band, change) => {
                 let Some(set) = self.spec.buses[*bus].eq.get_mut(*band) else {
@@ -631,7 +633,17 @@ impl Running {
                 &self.buses[change.bus].handle.controls.eq,
                 &mut self.spec.buses[change.bus],
             );
+            if let Some(mode) = change.mix {
+                self.set_mix(change.bus, mode);
+            }
         }
+    }
+
+    /// What `bus` does with its two sides from now on; it glides there.
+    fn set_mix(&mut self, bus: usize, mode: MixMode) -> Vec<String> {
+        self.buses[bus].handle.controls.mix.set(mode);
+        self.spec.buses[bus].mix = mode;
+        vec![format!("{}: mix {}", self.buses[bus].name, mode.word())]
     }
 
     /// The names of the scenes, in profile order, as a line.
@@ -1207,6 +1219,7 @@ impl Running {
                 );
             }
             line.push_str(&eq_summary(spec.eq_on, &spec.eq));
+            line.push_str(&spec.mix.summary());
             line.push_str(&spec.limit.summary());
             if spec.delay_ms > 0.0 {
                 let _ = write!(line, "  delay {:.1} ms", spec.delay_ms);

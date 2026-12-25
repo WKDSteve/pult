@@ -180,6 +180,7 @@ limit_on = true            # optional: false schaltet den Limiter aus
 limit_db = -0.3            # optional: seine Decke, -20 bis 0
 limit_lookahead_ms = 1     # optional: seine Vorschau, 0 bis 5; um so viel später verlässt der Ton den Bus
 delay_ms = 0               # optional: Verzögerung des Busses, 0 bis 250 ms
+mix = "stereo"             # optional: stereo, mono, left, right oder swap (Abschnitt „Mono und Seiten je Bus“)
 
 [[bus.eq]]                 # optional: ein Band des EQ dieses Busses
 band = 2                   # 1 bis 4
@@ -368,6 +369,13 @@ pult run --profile meinprofil.toml --log abend.csv
   Steuersignal, damit er die Summe nicht pumpen lässt. Während des Laufs `comp A1 3`, `comp A1 mix 50`,
   `comp A1 hpf 120`; im Fenster in der Ansicht **EQ** (Spalte COMPRESSOR, mit der Reduktion im Kopf); von außen
   `bus/<name>/comp`, `bus/<name>/comp/mix`, `bus/<name>/comp/hpf`.
+- **Mono und Seiten je Bus:** `mix` am Bus sagt, was er mit links und rechts macht: `stereo` lässt sie, wie sie sind,
+  `mono` spielt (L+R)/2 auf beiden Seiten, `left` und `right` spielen eine Seite auf beiden, `swap` tauscht sie. Mono kann
+  dadurch leiser werden: Was nur auf einer Seite liegt, kommt 6 dB leiser heraus, was auf beiden gleich ist, bleibt gleich
+  laut. Die Stelle ist hinter EQ und Kompressoren und vor Fader und Limiter, und der Wechsel gleitet 20 ms, damit er nicht
+  knackt. Während des Laufs `mix A1 mono`, im Fenster der Knopf **MONO** im Buszug und alle fünf in der Ansicht **EQ**
+  oben beim Bus, von außen `bus/<name>/mix`. Ein Bus mit einem Kanal hat nichts zu mischen, bei mehr als zwei Kanälen
+  betrifft es die ersten beiden.
 - **Verzögerung je Bus:** `delay_ms = 0..250` hält einen Bus zurück, etwa wenn Lautsprecher und Kopfhörer dieselbe Mischung
   spielen, die Lautsprecher aber später ankommen (oder umgekehrt). Sie sitzt hinter dem Limiter, Meter und Loudness sehen
   also, was das Gerät spielt. Eine neue Verzögerung springt nicht, sie blendet in 5 ms über. Während des Laufs `delay A1 12`
@@ -495,7 +503,7 @@ gain_db = -6                 # außerdem mute
 
 [[scene.bus]]
 bus = "A1"
-mute = false                 # außerdem gain_db und eq_on
+mute = false                 # außerdem gain_db, eq_on und mix
 
 [[scene.bus.eq]]             # ein Band des EQ dieses Busses
 band = 2
@@ -508,7 +516,7 @@ Startwerten: So bringt sie immer dasselbe, egal was vorher eingestellt war. Eine
 eigene Werte.
 
 Gate, Kompressor und die Bänder des EQ gehen dabei in ihrer eigenen Zeit, nicht in der von `blend_ms`. Die Schlüssel eines
-Busses (`gain_db`, `mute`, `eq_on`) stehen vor seinem ersten `[[bus.eq]]` bzw. `[[scene.bus.eq]]`: Dahinter gehören sie in
+Busses (`gain_db`, `mute`, `eq_on`, `mix`) stehen vor seinem ersten `[[bus.eq]]` bzw. `[[scene.bus.eq]]`: Dahinter gehören sie in
 TOML schon zum Band.
 
 Gewechselt wird mit `scene abend` (Groß- und Kleinschreibung zählen nicht), im Fenster über das Menü **Scene** oder von

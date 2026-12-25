@@ -22,7 +22,7 @@ use pult_core::multiband::MultibandParam;
 use pult_core::own_values::DynamicsParam;
 use pult_core::response_db;
 use pult_core::sidechain::{SidechainChange, SidechainParam};
-use pult_core::view::{Action, BandKind, BusView, EQ_BANDS, InputView, MixerView};
+use pult_core::view::{Action, BandKind, BusView, EQ_BANDS, InputView, MixMode, MixerView};
 
 use crate::binding::{BandParam, Binding, BusParam, InputParam, Value, Values};
 use crate::theme::Theme;
@@ -46,6 +46,14 @@ const CURVE_POINTS: usize = 200;
 /// The ends of the frequency axis in Hz.
 const CURVE_HZ: (f32, f32) = (20.0, 20_000.0);
 
+/// What a bus can do with its two sides, with what the buttons say.
+const MIXES: [(MixMode, &str); 5] = [
+    (MixMode::Stereo, "STEREO"),
+    (MixMode::Mono, "MONO"),
+    (MixMode::Left, "LEFT"),
+    (MixMode::Right, "RIGHT"),
+    (MixMode::Swap, "SWAP"),
+];
 /// The kinds a band can have, with what their buttons say.
 const KINDS: [(BandKind, &str); 3] = [
     (BandKind::LowShelf, "LOW"),
@@ -653,6 +661,27 @@ fn input_limit_column(
     actions.extend(labelled(ui, values, dial, "CEIL", DIAL_SIZE, LIMIT_WIDTH));
 }
 
+/// What the bus does with its two sides: one button per mode, one of them always on.
+fn mix_buttons(ui: &mut Ui, index: usize, values: &mut Values<'_>, actions: &mut Vec<Action>) {
+    let mix = Binding::Bus(index, BusParam::Mix);
+    let Some(Value::Mix(current)) = values.read(mix) else {
+        return;
+    };
+    ui.spacing_mut().item_spacing.x = 3.0;
+    for (choice, text) in MIXES {
+        let mut on = current == choice;
+        let label = format!("{} {}", mix.title(values.view()), choice.word());
+        let size = vec2(SWITCH_SIZE[0], KIND_HEIGHT);
+        let mut button = toggle(ui, &mut on, text, &label, Role::Assign, size);
+        if choice == MixMode::Mono {
+            button = button.on_hover_text("(L+R)/2 on both sides: it can get quieter");
+        }
+        if button.changed() && on {
+            actions.extend(values.write(mix, Value::Mix(choice)));
+        }
+    }
+}
+
 fn bus_row(
     ui: &mut Ui,
     index: usize,
@@ -677,6 +706,8 @@ fn bus_row(
                 .strong(),
         );
         ui.label(RichText::new(&bus.device).size(10.0).color(p.text_dim));
+        ui.add_space(BAND_GAP);
+        mix_buttons(ui, index, values, actions);
     });
     ui.add_space(6.0);
     ui.horizontal_top(|ui| {

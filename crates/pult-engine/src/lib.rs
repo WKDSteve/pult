@@ -41,6 +41,7 @@ use assert_no_alloc::assert_no_alloc;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, SupportedStreamConfig};
 use pult_core::EQ_BANDS;
+use pult_core::busmix::MixMode;
 use pult_core::control::Target;
 use pult_core::eq::BandChange;
 use pult_core::limiter::LimitSettings;
@@ -513,6 +514,8 @@ pub struct BusSpec {
     pub comp_mix: f32,
     /// The corner of the sidechain high-pass of its compressor in Hz.
     pub comp_hpf_hz: f32,
+    /// What it does with its two sides, behind the multiband compressor and before the fader.
+    pub mix: MixMode,
     /// Its multiband compressor, behind the bus compressor; off at first.
     pub multiband: pult_core::multiband::MultibandSettings,
     /// How far its dim switch (and, on a monitor bus, talking) turns it down, in dB.
@@ -541,6 +544,7 @@ impl BusSpec {
             comp: 0.0,
             comp_mix: 100.0,
             comp_hpf_hz: pult_core::buscomp::HPF_HZ.0,
+            mix: MixMode::Stereo,
             multiband: pult_core::multiband::MultibandSettings::default(),
             dim_db: pult_core::view::DEFAULT_DIM_DB,
             delay_ms: 0.0,
@@ -585,6 +589,8 @@ pub struct SceneBus {
     pub muted: Option<bool>,
     /// The switch of its equalizer.
     pub eq_on: Option<bool>,
+    /// What it does with its two sides. It glides at its own pace, not the scene's.
+    pub mix: Option<MixMode>,
     /// Settings of the bands of its equalizer, each with its band from 0. They glide at their own
     /// pace, not the scene's.
     pub eq: Vec<(usize, BandChange)>,
@@ -1986,6 +1992,7 @@ fn set_up_bus(handle: &BusHandle, spec: &RouteSpec, index: usize) {
     comp.set_mix(bus.comp_mix / 100.0);
     comp.set_hpf(bus.comp_hpf_hz);
     handle.controls.multiband.set_all(bus.multiband);
+    handle.controls.mix.set(bus.mix);
     handle.controls.delay.set(bus.delay_ms);
 }
 

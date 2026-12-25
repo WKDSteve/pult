@@ -17,6 +17,7 @@ use crate::vca::{VcaChange, effective_gain_db, effective_mute};
 pub use crate::binding::{
     AddressError, BandParam, Binding, BusParam, InputParam, Value, VcaParam, action_gain,
 };
+pub use crate::busmix::MixMode;
 pub use crate::eq::{Band, BandChange, BandKind, EQ_BANDS};
 pub use crate::limiter::{LimitChange, LimitSettings};
 
@@ -279,6 +280,8 @@ pub struct BusView {
     pub eq: [Band; EQ_BANDS],
     /// The gain each band has now in dB: on a slide, or as far in as a dynamic band is.
     pub eq_now_db: [f32; EQ_BANDS],
+    /// What it does with its two sides.
+    pub mix: MixMode,
     /// Its limiter; switched off, it keeps its settings.
     pub limit: LimitSettings,
     /// A monitor bus: solo acts on it (and, while the route has one, only on such buses).
@@ -464,6 +467,13 @@ pub enum Action {
         bus: usize,
         /// On.
         on: bool,
+    },
+    /// Sets what a bus does with its two sides.
+    BusMix {
+        /// Bus index.
+        bus: usize,
+        /// The new mode.
+        mode: MixMode,
     },
     /// Changes one setting of one band of a bus's equalizer.
     BusEqBand {
@@ -896,6 +906,7 @@ impl FakeDesk {
             eq_on: true,
             eq: Band::all_flat(),
             eq_now_db: [0.0; EQ_BANDS],
+            mix: MixMode::Stereo,
             limit: LimitSettings::default(),
             monitor: false,
             minus: None,
@@ -1563,6 +1574,11 @@ impl Desk for FakeDesk {
                 )])
             }
             Action::BusEq { bus, on } => self.set_eq(bus, on),
+            Action::BusMix { bus, mode } => {
+                let bus = self.bus_mut(bus)?;
+                bus.mix = mode;
+                Ok(vec![format!("{} mix {}", bus.name, mode.word())])
+            }
             Action::BusEqBand { bus, band, change } => self.set_band(bus, band, change),
             Action::BusLimit { bus, change } => self.set_limit(bus, change),
             Action::BusMonitor { bus, on } => self.set_monitor(bus, on),

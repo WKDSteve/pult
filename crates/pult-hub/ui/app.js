@@ -543,6 +543,7 @@ function makeStrip(address, title, kind) {
   const singles = isInput ? makeSingles(address) : null;
   const eq = kind === "bus" ? make("button") : null;
   const limit = kind === "bus" ? make("button") : null;
+  const mono = kind === "bus" ? make("button") : null;
   // Which strips are in view is this page's own business: the hub is not asked.
   const spill = isVca ? make("button", "spill", "Spill") : null;
   if (isVca) {
@@ -561,7 +562,14 @@ function makeStrip(address, title, kind) {
     limit.type = "button";
     limit.className = "limit";
     limit.textContent = "LIM";
-    extra.append(eq, limit);
+    mono.type = "button";
+    mono.className = "mono";
+    mono.textContent = "Mono";
+    extra.append(eq, limit, mono);
+    // The other mixes are set at the PC; from one of them the button goes to mono too.
+    mono.addEventListener("click", () => {
+      ask({ op: "set", address: `${address}/mix`, value: shown.mix === "mono" ? "stereo" : "mono" });
+    });
     eq.addEventListener("click", () => {
       ask({ op: "set", address: `${address}/eq`, value: !shown.eq_on });
     });
@@ -622,6 +630,8 @@ function makeStrip(address, title, kind) {
         eq.setAttribute("aria-label", `EQ of ${called}`);
         limit.setAttribute("aria-pressed", String(Boolean(state.limit_on)));
         limit.setAttribute("aria-label", `LIM of ${called}`);
+        mono.setAttribute("aria-pressed", String(state.mix === "mono"));
+        mono.setAttribute("aria-label", `Mono of ${called}`);
       }
       meter.value = state.peak_db === null ? METER_FLOOR : state.peak_db;
       level.textContent = state.peak_db === null ? "silence" : decibels(state.peak_db);

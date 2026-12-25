@@ -281,6 +281,11 @@ enum Param {
     Scene(String),
 }
 
+/// Why a parameter whose value is a word cannot be learned.
+fn no_control_says(target: &str) -> String {
+    format!("{target} is a word, which no control can say")
+}
+
 impl Param {
     fn of(target: &str, view: &MixerView) -> Result<Self, String> {
         if let Some(name) = target.strip_prefix(SCENE_PREFIX) {
@@ -301,14 +306,15 @@ impl Param {
             Binding::Input(_, InputParam::Gate | InputParam::Comp)
             | Binding::Bus(_, BusParam::Comp) => Self::Knob(binding, Span::even(AMOUNT_RANGE)),
             Binding::Bus(_, BusParam::EqBand(_, band))
-            | Binding::Input(_, InputParam::EqBand(_, band)) => {
-                let no_knob = || format!("{target} is a word, which no control can say");
-                Self::Knob(binding, band_span(band).ok_or_else(no_knob)?)
-            }
+            | Binding::Input(_, InputParam::EqBand(_, band)) => Self::Knob(
+                binding,
+                band_span(band).ok_or_else(|| no_control_says(target))?,
+            ),
             Binding::Bus(_, BusParam::CompMix) => Self::Knob(binding, Span::even((0.0, 100.0))),
             Binding::Bus(_, BusParam::Multiband(param)) => {
                 Self::Knob(binding, multiband_span(param))
             }
+            Binding::Bus(_, BusParam::Mix) => return Err(no_control_says(target)),
             Binding::Bus(_, BusParam::CompHpf) => {
                 Self::Knob(binding, Span::octaves(crate::buscomp::HPF_HZ))
             }

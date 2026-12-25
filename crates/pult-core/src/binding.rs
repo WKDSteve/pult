@@ -11,6 +11,7 @@
 
 use std::fmt;
 
+use crate::busmix::MixMode;
 use crate::deess::{DeessChange, DeessParam};
 use crate::duck::{DuckChange, DuckParam};
 use crate::eq::{BandChange, BandKind, EQ_BANDS};
@@ -107,6 +108,8 @@ pub enum BusParam {
     CompHpf,
     /// One setting of its multiband compressor.
     Multiband(MultibandParam),
+    /// What it does with its two sides, a word.
+    Mix,
     /// Its delay, in milliseconds.
     Delay,
     /// Whether scenes leave it alone (recall safe).
@@ -244,6 +247,8 @@ pub enum Value {
     Threshold(f32),
     /// What a band does.
     Kind(BandKind),
+    /// What a bus does with its two sides.
+    Mix(MixMode),
     /// The ceiling of a limiter in dB.
     Ceiling(f32),
     /// The lookahead of a limiter in milliseconds.
@@ -378,6 +383,7 @@ impl Binding {
                     "dim" => BusParam::Dim,
                     "safe" => BusParam::Safe,
                     "comp" => BusParam::Comp,
+                    "mix" => BusParam::Mix,
                     "delay" => BusParam::Delay,
                     "meter" => BusParam::Meter,
                     other => return Err(AddressError::NoParam(other.to_owned())),
@@ -472,6 +478,7 @@ impl Binding {
                     BusParam::Comp => "comp",
                     BusParam::CompMix => "comp/mix",
                     BusParam::CompHpf => "comp/hpf",
+                    BusParam::Mix => "mix",
                     BusParam::Delay => "delay",
                     BusParam::Safe => "safe",
                     BusParam::Meter => "meter",
@@ -559,6 +566,7 @@ impl Binding {
                         Value::Amount(param.read(&bus.multiband))
                     }
                     BusParam::Multiband(param) => Value::Freq(param.read(&bus.multiband)),
+                    BusParam::Mix => Value::Mix(bus.mix),
                     BusParam::Delay => Value::Delay(bus.delay_ms),
                     BusParam::Safe => Value::Switch(bus.recall_safe),
                     BusParam::Meter => Value::Peak(bus.peak_db),
@@ -669,6 +677,7 @@ impl Binding {
                 bus,
                 change: param.change(multiband_number(param, value)?),
             },
+            (Self::Bus(bus, BusParam::Mix), Value::Mix(mode)) => Action::BusMix { bus, mode },
             (Self::Bus(bus, BusParam::Delay), Value::Delay(ms)) => Action::BusDelay { bus, ms },
             (Self::Bus(bus, BusParam::EqBand(band, param)), value) => {
                 let change = match (param, value) {
@@ -851,6 +860,7 @@ impl Binding {
             Self::Bus(index, BusParam::CompHpf) => {
                 format!("{} compressor sidechain filter", bus(index))
             }
+            Self::Bus(index, BusParam::Mix) => format!("{} mix", bus(index)),
             Self::Bus(index, BusParam::Delay) => format!("{} delay", bus(index)),
             Self::Bus(index, BusParam::Multiband(param)) => {
                 format!("{} multiband {}", bus(index), param.title())
@@ -1066,6 +1076,7 @@ mod tests {
             ("bus/A1/mute", Binding::Bus(0, BusParam::Mute)),
             ("bus/A1/meter", Binding::Bus(0, BusParam::Meter)),
             ("bus/A1/eq", Binding::Bus(0, BusParam::Eq)),
+            ("bus/A1/mix", Binding::Bus(0, BusParam::Mix)),
             (
                 "bus/A2/eq/1/kind",
                 Binding::Bus(1, BusParam::EqBand(0, BandParam::Kind)),
