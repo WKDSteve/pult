@@ -1048,6 +1048,26 @@ mod tests {
     }
 
     #[test]
+    fn an_input_that_came_back_with_one_channel_is_recorded_with_one() {
+        let dir = Folder::new();
+        let mut offline = band(&dir);
+        play_band(&mut offline, 20, &mut 0, &[]);
+        offline.return_at(2, RATE, 1).expect("rebuilt");
+        play_band(&mut offline, 20, &mut 0, &[2]);
+        let running = offline.running();
+        running.record_bus(0, Rec::Tracks).expect("starts");
+        play_band(&mut offline, 20, &mut 0, &[]);
+        let running = offline.running();
+        running.record_bus(0, Rec::Off).expect("ends");
+        play_band(&mut offline, 20, &mut 0, &[]);
+        offline.running().end_recordings();
+        let names = dir.names();
+        let channels = |name: &str| dir.wav(name).channels;
+        assert!(names[0].ends_with(" Guitar.wav"), "{names:?}");
+        assert_eq!((channels(&names[0]), channels(&names[1])), (1, 2));
+    }
+
+    #[test]
     fn every_input_of_a_bus_has_its_own_file_and_they_fit_on_top_of_each_other() {
         let dir = Folder::new();
         let mut offline = band(&dir);

@@ -659,6 +659,18 @@ mod tests {
     }
 
     #[test]
+    fn a_stream_that_gives_its_buffers_back_too_late_does_not_replace_the_new_ones() {
+        let feed = || Feed::Bus(Box::new(Mixer::new(Vec::new(), 2).0));
+        let mut slot = Slot::new(Role::Output, "speakers", feed(), Instant::now());
+        // The stream kept the feed longer than the slot waited for it.
+        let late = slot.home.clone();
+        let old = slot.held.take().expect("the feed");
+        slot.replace(feed());
+        assert!(slot.held_mixer().is_some());
+        assert!(late.send(old).is_err(), "nobody waits for it any more");
+    }
+
+    #[test]
     fn a_device_is_good_only_after_it_played_without_a_fault_for_long_enough() {
         let start = Instant::now();
         let step = Duration::from_millis(250);
