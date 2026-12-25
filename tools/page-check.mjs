@@ -198,6 +198,64 @@ try {
   );
   check("gain arrives", true);
 
+  // The VCA of the demo holds the inputs 1 and 3: its mute silences them and they say who does it.
+  const musik = page.locator("#vcas .strip");
+  check("a VCA has a strip without a meter", (await musik.count()) === 1 &&
+    (await musik.locator("meter").count()) === 0 && (await musik.locator(".detail").textContent()) .startsWith("CABLE Output"));
+  const inputDetail = (index) => page.locator("#inputs .strip .detail").nth(index);
+  await page.getByRole("button", { name: "Mute Musik" }).click();
+  await page.waitForFunction(() =>
+    document.querySelector("#inputs .strip .detail").textContent === "Muted by VCA Musik");
+  check("a member says which VCA mutes it", (await inputDetail(2).textContent()) === "Muted by VCA Musik" &&
+    !(await inputDetail(1).textContent()).includes("Muted"));
+  check("and its mute button says so",
+    (await page.getByRole("button", { name: "Mute CABLE" }).getAttribute("title")) === "Muted by VCA Musik");
+  check("and its own mute stays off",
+    (await page.getByRole("button", { name: "Mute CABLE" }).getAttribute("aria-pressed")) === "false");
+  await page.getByRole("button", { name: "Mute Musik" }).click();
+  await page.waitForFunction(() =>
+    !document.querySelector("#inputs .strip .detail").textContent.includes("Muted"));
+  await page.getByRole("slider", { name: "Gain of Musik" }).fill("-6");
+  await page.waitForFunction(() => document.getElementById("notice").textContent.includes("-6.0 dB"));
+  check("the fader of a VCA arrives", true);
+  await page.getByRole("slider", { name: "Gain of Musik" }).fill("0");
+
+  // Spill shows its members only, and asks the hub nothing.
+  const asks = [];
+  const listen = (request) => {
+    if (request.url().endsWith("/api/pult/ops")) {
+      asks.push(request.postData());
+    }
+  };
+  await page.waitForTimeout(300);
+  page.on("request", listen);
+  const inView = () => page.locator("#inputs .strip:visible .name").count();
+  const spill = page.getByRole("button", { name: "Spill Musik" });
+  await spill.click();
+  check("spill leaves its members", (await inView()) === 2 && (await inputDetail(1).isHidden()) &&
+    (await page.locator("#buses-section").isHidden()) && (await spill.getAttribute("aria-pressed")) === "true");
+  await page.waitForTimeout(500);
+  check("and stays with the next state", (await inView()) === 2);
+  await shot("spill");
+  await spill.click();
+  check("spill off shows all again", (await inView()) === 3 && (await page.locator("#buses-section").isVisible()));
+  check("spill asks the hub nothing", asks.length === 0, asks.join(" "));
+  page.off("request", listen);
+
+  // Recall safe: a scene leaves the input alone.
+  const safe = page.getByRole("button", { name: "Safe from scenes: CABLE" });
+  await safe.click();
+  await page.waitForFunction(() =>
+    document.querySelector("#inputs .strip .safe").getAttribute("aria-pressed") === "true");
+  await page.getByRole("button", { name: "Abend", exact: true }).click();
+  await page.waitForFunction(() => document.getElementById("notice").textContent.includes("Abend"));
+  await page.waitForTimeout(300);
+  check("a scene leaves a safe input alone",
+    (await page.getByRole("slider", { name: "Gain of CABLE" }).inputValue()) === "0");
+  await safe.click();
+  await page.getByRole("button", { name: "Laut", exact: true }).click();
+  await page.waitForTimeout(300);
+
   // A page nobody sees closes its stream and opens it again when seen: the levels stop and go on.
   const streams = [];
   const streamEnds = [];
@@ -396,6 +454,7 @@ try {
       muted: false, eq_on: false, limit_on: false }],
   });
   await page.locator("#inputs .strip").first().waitFor();
+  check("a pult without VCAs shows no section for them", await page.locator("#vcas-section").isHidden());
   check("a strip with nothing to say hides the empty text", await page.locator("#inputs-empty").isHidden());
   check("long names of a device and a bus wrap", await page.evaluate(
     () => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
@@ -568,7 +627,7 @@ try {
     `${sent.at(-1)?.value} / ${inHand}`);
   check("words at the edge move no fader", (await place()).y === at.y);
 
-  // Two fingers on two faders for 15 s: the hub refuses none of it, and both end where they were let go.
+  // Two fingers on two faders, one of them of a VCA, for 15 s: the hub refuses none of it, and both end where they were let go.
   sent.length = 0;
   const refusals = [];
   const watch = (response) => {
@@ -577,7 +636,7 @@ try {
     }
   };
   deck.on("response", watch);
-  const second = deck.getByRole("slider", { name: "Gain of Analogue 1 + 2" });
+  const second = deck.getByRole("slider", { name: "Gain of Musik" });
   const secondBox = await second.boundingBox();
   const secondY = secondBox.y + secondBox.height / 2;
   const both = (type, x) =>
@@ -596,7 +655,7 @@ try {
   const ends = [await fader.inputValue(), await second.inputValue()];
   await both("touchEnd", null);
   await pause(1000);
-  const perFader = ["input/1/gain", "input/2/gain"].map((address) => sent.filter((op) => op.address === address));
+  const perFader = ["input/1/gain", "vca/Musik/gain"].map((address) => sent.filter((op) => op.address === address));
   check("two fingers on two faders are heard for 15 s",
     perFader.every((ops) => ops.length > 45) && refusals.length === 0,
     `${perFader.map((ops) => ops.length).join(" + ")} sent, refused: ${refusals.join(" ")}`);
@@ -655,7 +714,8 @@ try {
   await finger("touchMove", at.left + 95, at.y);
   await finger("touchEnd");
   await pause(500);
-  check("a new touch moves it again", sent.length >= 1 && (await shownGain()) > before2, JSON.stringify(sent));
+  check("a new touch moves it again", sent.length >= 1 && (await shownGain()) > before2,
+    `${JSON.stringify(sent)} ${before2} / ${await shownGain()}, y ${at.y} / ${(await place()).y}, ${await deck.locator("#notice").textContent()}`);
 
   // A mouse on the same screen, let go beside the fader before it moved it.
   at = await place();

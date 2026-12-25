@@ -377,6 +377,40 @@ fn console_overview() {
     console_shot(Tab::Console, "console_overview");
 }
 
+/// VCAs between the inputs and the buses: one is muted, and its members say so.
+#[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "the pictures are of Windows: its fonts, its renderer"
+)]
+fn console_vcas() {
+    let _turn = one_render_at_a_time();
+    let mut view = showcase(START);
+    let vca = |name: &str, gain_db, muted, inputs: &[usize]| pult_core::view::VcaView {
+        name: name.to_owned(),
+        gain_db,
+        muted,
+        recall_safe: muted,
+        inputs: inputs.to_vec(),
+        buses: Vec::new(),
+    };
+    view.inputs[1].recall_safe = true;
+    view.vcas = vec![
+        vca("Voices", -4.5, false, &[0, 1]),
+        vca("Everything", 0.0, true, &[1, 2, 3, 4, 5]),
+    ];
+    let mut state = ConsoleState::default();
+    let mut harness = Harness::builder()
+        .with_size(vec2(1280.0, 760.0))
+        .with_pixels_per_point(1.5)
+        .build_ui(move |ui| {
+            Theme::current().apply(ui.ctx());
+            let _ = console::show(ui, &view, &mut state, START);
+        });
+    harness.run_steps(4);
+    harness.snapshot("console_vcas");
+}
+
 #[test]
 #[cfg_attr(
     not(windows),

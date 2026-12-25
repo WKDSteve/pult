@@ -6,7 +6,7 @@
 //! one later. Top-level elements are strips, in the row of inputs or the bus section; free
 //! places on the surface come with the layout editor.
 
-use crate::binding::{Binding, BusParam, InputParam};
+use crate::binding::{Binding, BusParam, InputParam, VcaParam};
 use crate::widgets::meter::MeterState;
 use crate::widgets::toggle::Role;
 use pult_core::view::MixerView;
@@ -47,6 +47,7 @@ pub enum Zone {
 pub enum Owner {
     Input(usize),
     Bus(usize),
+    Vca(usize),
 }
 
 /// The look of a strip.
@@ -94,6 +95,10 @@ pub enum Control {
     Readout,
     /// The output device of a bus.
     Device,
+    /// The members of a VCA.
+    Members,
+    /// Shows only the members of a VCA, or all again; the desk is not asked.
+    Spill,
 }
 
 /// One element: a control, where it sits and what it is bound to.
@@ -119,12 +124,51 @@ impl Element {
     }
 }
 
-/// The standard console for `view`: a strip per input, then a strip per bus.
+/// The standard console for `view`: a strip per input, per VCA, then per bus.
 #[must_use]
 pub fn standard(view: &MixerView) -> Vec<Element> {
     let inputs = (0..view.inputs.len()).map(|index| input_strip(index, view));
     let buses = (0..view.buses.len()).map(bus_strip);
-    inputs.chain(buses).collect()
+    let vcas = (0..view.vcas.len()).map(vca_strip);
+    inputs.chain(vcas).chain(buses).collect()
+}
+
+/// Whether `owner` is in view while the members of VCA `spill` alone are; a VCA always is.
+#[must_use]
+pub fn in_view(owner: Owner, spill: Option<usize>, view: &MixerView) -> bool {
+    let Some(vca) = spill.and_then(|index| view.vcas.get(index)) else {
+        return true;
+    };
+    match owner {
+        Owner::Input(index) => vca.inputs.contains(&index),
+        Owner::Bus(index) => vca.buses.contains(&index),
+        Owner::Vca(_) => true,
+    }
+}
+
+/// The strip of VCA `index`: header, members, spill and recall safe, mute, fader, readout. No
+/// sound runs through it, so it has no meter.
+#[must_use]
+pub fn vca_strip(index: usize) -> Element {
+    let at = |param| Binding::Vca(index, param);
+    let parts = vec![
+        Element::part(Zone::Header, Control::Header, None),
+        Element::part(Zone::Info, Control::Members, None),
+        Element::part(Zone::Dynamics, Control::Spill, None),
+        Element::toggle(Zone::Dynamics, "SAFE", Role::Assign, at(VcaParam::Safe)),
+        Element::toggle(Zone::MuteSolo, "MUTE", Role::Mute, at(VcaParam::Mute)),
+        Element::part(Zone::Fader, Control::Fader, Some(at(VcaParam::Gain))),
+        Element::part(Zone::Readout, Control::Readout, Some(at(VcaParam::Gain))),
+    ];
+    Element {
+        place: Place::BusSection,
+        control: Control::Strip(Strip {
+            owner: Owner::Vca(index),
+            style: StripStyle::Bus,
+            parts,
+        }),
+        bind: None,
+    }
 }
 
 /// The strip of input `index`: header, pan, a button per bus of `view`, high- and low-pass with
@@ -322,11 +366,15 @@ mod tests {
     }
 
     #[test]
-    fn the_standard_console_is_a_strip_per_input_then_per_bus() {
+    fn the_standard_console_is_a_strip_per_input_then_per_vca_then_per_bus() {
         let view = FakeDesk::new().view();
         let elements = standard(&view);
-        assert_eq!(elements.len(), view.inputs.len() + view.buses.len());
-        let (inputs, buses) = elements.split_at(view.inputs.len());
+        let (inputs, rest) = elements.split_at(view.inputs.len());
+        let (vcas, buses) = rest.split_at(view.vcas.len());
+        assert_eq!(buses.len(), view.buses.len());
+        for (index, element) in vcas.iter().enumerate() {
+            assert_eq!(strip(element).owner, Owner::Vca(index));
+        }
         for (index, element) in inputs.iter().enumerate() {
             assert_eq!(element.place, Place::InputRow);
             assert_eq!(strip(element).owner, Owner::Input(index));
@@ -376,6 +424,32 @@ mod tests {
         assert!(!talk(&view));
         view.inputs[1].talkback = true;
         assert!(talk(&view));
+    }
+
+    #[test]
+    fn a_vca_strip_binds_its_vca_and_has_no_meter() {
+        let view = FakeDesk::new().view();
+        let element = vca_strip(0);
+        let addresses: Vec<String> = strip(&element)
+            .parts
+            .iter()
+            .filter_map(|part| part.bind?.address(&view))
+            .collect();
+        let params = ["safe", "mute", "gain", "gain"];
+        assert_eq!(addresses, params.map(|param| format!("vca/Musik/{param}")));
+    }
+
+    #[test]
+    fn a_spilled_vca_leaves_its_members_and_the_vcas() {
+        let mut view = FakeDesk::new().view();
+        view.vcas[0].buses = vec![1];
+        let shown = |owner, spill| in_view(owner, spill, &view);
+        assert!(shown(Owner::Input(1), None) && shown(Owner::Bus(0), None));
+        assert!(shown(Owner::Input(0), Some(0)) && !shown(Owner::Input(1), Some(0)));
+        assert!(shown(Owner::Bus(1), Some(0)) && !shown(Owner::Bus(0), Some(0)));
+        assert!(shown(Owner::Vca(0), Some(0)));
+        // A VCA that is gone hides nothing.
+        assert!(shown(Owner::Input(1), Some(9)));
     }
 
     #[test]

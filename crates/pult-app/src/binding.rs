@@ -3,7 +3,7 @@
 use pult_core::view::{Action, MixerView};
 
 pub use pult_core::view::{
-    AddressError, BandParam, Binding, BusParam, InputParam, Value, action_gain,
+    AddressError, BandParam, Binding, BusParam, InputParam, Value, VcaParam, action_gain,
 };
 
 /// A view and what the controls changed in this frame, so a readout drawn after its fader
@@ -12,6 +12,8 @@ pub use pult_core::view::{
 pub struct Values<'a> {
     view: &'a MixerView,
     edits: Vec<(Binding, Value)>,
+    /// The VCA whose members alone are in view, by index; the window's own business, not the desk's.
+    pub spill: Option<usize>,
 }
 
 impl<'a> Values<'a> {
@@ -20,6 +22,7 @@ impl<'a> Values<'a> {
         Self {
             view,
             edits: Vec::new(),
+            spill: None,
         }
     }
 

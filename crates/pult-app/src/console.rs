@@ -9,7 +9,7 @@ use eframe::egui::{
 
 use crate::binding::Values;
 use crate::equalizer;
-use crate::layout::{self, Control, Meters, Place};
+use crate::layout::{self, Control, Meters, Place, Strip};
 use crate::log::{self, Log, Source, format_elapsed};
 use crate::matrix;
 use crate::theme::Theme;
@@ -37,6 +37,8 @@ pub struct ConsoleState {
     bus_clipped: Vec<u64>,
     /// What the desk reported and refused, oldest first.
     log: Log,
+    /// The name of the VCA whose members alone are shown.
+    spill: Option<String>,
     /// "Options" was clicked; the window takes it from here.
     options_asked: bool,
 }
@@ -59,6 +61,8 @@ impl ConsoleState {
             *seen = bus.clipped;
         }
         self.log.take(&view.events);
+        let there = |name: &String| view.vcas.iter().any(|vca| vca.name == *name);
+        self.spill = self.spill.take().filter(there);
     }
 
     /// Hands `action` to `desk` at `elapsed` and notes the answer: a refusal with its reason,
@@ -99,6 +103,17 @@ impl ConsoleState {
         std::mem::take(&mut self.options_asked)
     }
 
+    /// The name of the VCA whose members alone are shown.
+    #[must_use]
+    pub fn spill(&self) -> Option<&str> {
+        self.spill.as_deref()
+    }
+
+    /// Shows the members of the VCA of this name alone, or all strips again.
+    pub fn set_spill(&mut self, vca: Option<&str>) {
+        self.spill = vca.map(str::to_owned);
+    }
+
     #[must_use]
     pub fn log(&self) -> &Log {
         &self.log
@@ -130,7 +145,7 @@ pub fn show(ui: &mut Ui, view: &MixerView, state: &mut ConsoleState, now: f64) -
                 .stroke(Stroke::new(1.0, p.line))
                 .inner_margin(Margin::symmetric(14, 0)),
         )
-        .show(ui, |ui| status_bar(ui, view, &state.log));
+        .show(ui, |ui| status_bar(ui, view, state));
 
     egui::CentralPanel::default()
         .frame(Frame::new().fill(p.base).inner_margin(Margin::same(10)))
@@ -368,10 +383,10 @@ fn tab_button(ui: &mut Ui, current: &mut Tab, tab: Tab, name: &str) {
     }
 }
 
-fn status_bar(ui: &mut Ui, view: &MixerView, log: &Log) {
+fn status_bar(ui: &mut Ui, view: &MixerView, state: &ConsoleState) {
     let p = &Theme::current().palette;
     ui.horizontal_centered(|ui| {
-        if let Some(entry) = log.last() {
+        if let Some(entry) = state.log.last() {
             ui.label(
                 RichText::new(format_elapsed(entry.elapsed))
                     .font(Theme::value_font(10.5))
@@ -402,6 +417,10 @@ fn status_bar(ui: &mut Ui, view: &MixerView, log: &Log) {
                         .color(p.solo),
                 );
             }
+            if let Some(vca) = &state.spill {
+                let text = format!("ONLY {}", vca.to_uppercase());
+                ui.label(RichText::new(text).size(10.0).color(p.accent));
+            }
             let text = format!("{} inputs · {} buses", view.inputs.len(), view.buses.len());
             ui.label(RichText::new(text).size(10.5).color(p.text_faint));
         });
@@ -418,6 +437,12 @@ fn console(
     let theme = Theme::current();
     let (p, m) = (&theme.palette, &theme.metrics);
     let elements = layout::standard(view);
+    let mut values = Values::new(view);
+    values.spill = view
+        .vcas
+        .iter()
+        .position(|vca| Some(&vca.name) == state.spill.as_ref());
+    let spill = values.spill;
     let strips = |place| {
         elements
             .iter()
@@ -425,16 +450,24 @@ fn console(
                 Control::Strip(strip) if element.place == place => Some(strip),
                 _ => None,
             })
+            .filter(move |strip| layout::in_view(strip.owner, spill, view))
     };
-    let mut values = Values::new(view);
+    let mut fixed: Vec<&Strip> = strips(Place::BusSection).collect();
+    let mut row: Vec<&Strip> = strips(Place::InputRow).collect();
+    // Many VCAs would leave the inputs no room: then they stand before them and scroll along.
+    #[allow(clippy::cast_precision_loss)]
+    let section =
+        |strips: usize| strips as f32 * (m.bus_strip_width + m.strip_gap) + 2.0 * m.strip_gap + 1.0;
+    let room = INPUTS_IN_VIEW * (m.strip_width + m.strip_gap);
+    if ui.available_width() - section(fixed.len()) < room {
+        let vcas = fixed.iter().filter(|strip| is_vca(strip)).copied();
+        row.splice(0..0, vcas.collect::<Vec<_>>());
+        fixed.retain(|strip| !is_vca(strip));
+    }
+    let section_width = section(fixed.len());
     let height = ui
         .available_height()
         .max(Zones::min_height(view.buses.len()));
-    #[allow(clippy::cast_precision_loss)]
-    let section_width = strips(Place::BusSection).count() as f32
-        * (m.bus_strip_width + m.strip_gap)
-        + 2.0 * m.strip_gap
-        + 1.0;
 
     // Bus section on the right, set off by its own background.
     let full = ui.available_rect_before_wrap();
@@ -442,7 +475,7 @@ fn console(
     ui.painter()
         .rect_filled(section, CornerRadius::same(m.radius + 2), p.surface_alt);
     let mut x = section.left() + m.strip_gap;
-    for bus_strip in strips(Place::BusSection) {
+    for bus_strip in fixed {
         let rect = Rect::from_min_size(
             pos2(x, section.top() + m.strip_gap),
             vec2(m.bus_strip_width, height - 2.0 * m.strip_gap),
@@ -467,9 +500,14 @@ fn console(
         ScrollArea::horizontal().auto_shrink(false).show(ui, |ui| {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = m.strip_gap;
-                for input_strip in strips(Place::InputRow) {
+                for input_strip in row {
+                    let width = if is_vca(input_strip) {
+                        m.bus_strip_width
+                    } else {
+                        m.strip_width
+                    };
                     let (rect, _) = ui.allocate_exact_size(
-                        vec2(m.strip_width, height - 2.0 * m.strip_gap),
+                        vec2(width, height - 2.0 * m.strip_gap),
                         Sense::hover(),
                     );
                     actions.extend(strip::show(
@@ -484,6 +522,16 @@ fn console(
             });
         });
     });
+    if values.spill != spill {
+        state.spill = values.spill.map(|index| view.vcas[index].name.clone());
+    }
+}
+
+/// How many input strips the VCAs beside the buses leave in view at least.
+const INPUTS_IN_VIEW: f32 = 4.0;
+
+fn is_vca(strip: &Strip) -> bool {
+    matches!(strip.owner, layout::Owner::Vca(_))
 }
 
 #[cfg(test)]

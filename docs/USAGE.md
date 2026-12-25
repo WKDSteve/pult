@@ -439,6 +439,11 @@ mute = false                 # optional
 - **Sends:** Was nach dem Fader abgeht, geht mit; ein Send mit `pre = true` behält seinen Pegel. Ein Mute der VCA wirkt
   auf Sends wie der des Zugs selbst. Solo vor dem Fader (`pfl`) hört den Zug ohne seine VCAs, Dim zieht am Bus zusätzlich
   ab.
+- **Fenster und Fernbedienung:** Jede VCA hat einen eigenen Zug mit Fader, Mute und **Safe** (siehe Recall-Safe bei den
+  Szenen); im Fenster steht er links neben den Bussen, bei wenig Breite vor den Eingängen. **Spill** zeigt nur noch die
+  Mitglieder dieser VCA, ein zweiter Klick wieder alle. Das ist reine Anzeige in genau diesem Fenster oder Browser-Tab, am
+  Ton ändert es nichts. Schweigt ein Zug wegen einer VCA, steht ihr Name rot unter seinem Fader, in der Fernbedienung
+  „Muted by VCA …“ unter seinem Namen, und beides am Mute-Knopf, wenn der Mauszeiger darauf steht.
 - **Mitglieder** stehen im Profil und ändern sich im Lauf nicht. Eine VCA enthält keine anderen VCAs. Ein Eingang oder
   Bus, den es nicht gibt, ein doppelter Name und eine VCA ohne Mitglieder sind Fehler mit Zeilenangabe.
 
@@ -482,7 +487,8 @@ selbst und ihre Kommentare bleiben unberührt. Solo gehört nicht dazu.
 
 **Recall-Safe:** `recall_safe = true` an einem Eingang, einem Bus oder einer VCA nimmt ihn von allen Szenen aus, etwa das
 Mikrofon, das im Lauf von Hand geführt wird. Umschalten im Lauf geht mit `safe mikro on` und `safe mikro off`, bei einer VCA
-mit `vca band safe on`. Von Hand bleibt der Zug bedienbar. Die Szene sagt in ihrer Antwort, wen sie ausgelassen hat:
+mit `vca band safe on`; die Fernbedienung hat den Knopf **Safe** an jedem Zug, das Fenster an den VCAs und zeigt bei
+geschützten Eingängen und Bussen `SAFE` unter dem Namen. Von Hand bleibt der Zug bedienbar. Die Szene sagt in ihrer Antwort, wen sie ausgelassen hat:
 
 ```
 > scene abend
@@ -617,12 +623,12 @@ pult show
 
 ### Die Fernbedienung im Browser
 
-`pult open` zeigt eine kleine Seite: Pegel, Gain, Mute, Szenen und welche Route läuft, in Hell und Dunkel, auch schmal. Sie
+`pult open` zeigt eine kleine Seite: Pegel, Gain, Mute, VCA-Gruppen, Szenen und welche Route läuft, in Hell und Dunkel, auch schmal. Sie
 ist eine Fernbedienung, kein zweites Pult; was angezeigt wird, kommt immer von pult. Der Link gilt einmal und 60 Sekunden,
 die Anmeldung danach nur für diesen Tab, bis die Route endet. Nach dem Ende der Route verlangt die Seite einen neuen Link
 (`pult open`). Sie hört nur auf `127.0.0.1` und lädt nichts von anderswo.
 
-**Auf einem Touch-Gerät** zeigt jeder Kanalzug Pegel, Fader und Mute; Gate, Comp, EQ und LIM öffnet **More**.
+**Auf einem Touch-Gerät** zeigt jeder Kanalzug Pegel, Fader und Mute; Gate, Comp, EQ, LIM und Safe öffnet **More**.
 
 - **Fader:** Waagerecht ziehen, von irgendwo auf der Bahn. Der Wert geht von dort weiter, wo er steht; Antippen ändert
   nichts, senkrecht wischen scrollt die Seite. Beim Ziehen hörst du die Änderung gleich, der letzte Wert gilt.

@@ -408,9 +408,11 @@ function makeKnob(address, word, what) {
   };
 }
 
-// A strip of an input or a bus; `update` fills it from each new state, so focus and a slider in
-// the hand survive.
-function makeStrip(address, title, isInput) {
+// A strip of an input, a bus or a VCA (`kind`); `update` fills it from each new state, so focus and a
+// slider in the hand survive.
+function makeStrip(address, title, kind) {
+  const isInput = kind === "input";
+  const isVca = kind === "vca";
   const li = make("li", "strip");
   const name = make("span", "name");
   // Names are the mixer's, not words to translate.
@@ -443,14 +445,27 @@ function makeStrip(address, title, isInput) {
   const buttons = make("span", "buttons");
   buttons.append(mute, more);
   const extra = make("div", "extra");
-  li.append(name, buttons, detail, meter, level, fader.node, gain, extra);
+  li.append(name, buttons, detail);
+  if (!isVca) {
+    li.append(meter, level); // No sound runs through a VCA.
+  }
+  li.append(fader.node, gain, extra);
 
   // What an input has before its fader, and a bus behind its sum.
   const gate = isInput ? makeKnob(`${address}/gate`, "Gate", "Gate") : null;
   const comp = isInput ? makeKnob(`${address}/comp`, "Comp", "Compressor") : null;
-  const eq = isInput ? null : make("button");
-  const limit = isInput ? null : make("button");
-  if (isInput) {
+  const eq = kind === "bus" ? make("button") : null;
+  const limit = kind === "bus" ? make("button") : null;
+  // Which strips are in view is this page's own business: the hub is not asked.
+  const spill = isVca ? make("button", "spill", "Spill") : null;
+  if (isVca) {
+    spill.type = "button";
+    spill.addEventListener("click", () => {
+      spilled = spilled === shown.name ? null : shown.name;
+      show(lastState);
+    });
+    buttons.insertBefore(spill, more);
+  } else if (isInput) {
     extra.append(gate.node, comp.node);
   } else {
     eq.type = "button";
@@ -467,6 +482,14 @@ function makeStrip(address, title, isInput) {
       ask({ op: "set", address: `${address}/limit`, value: !shown.limit_on });
     });
   }
+
+  // Scenes leave alone what is recall safe.
+  const safe = make("button", "safe", "Safe");
+  safe.type = "button";
+  safe.addEventListener("click", () => {
+    ask({ op: "set", address: `${address}/safe`, value: !shown.recall_safe });
+  });
+  extra.append(safe);
 
   let shown = { muted: false, gain_db: 0, eq_on: false, limit_on: false };
   mute.addEventListener("click", () => {
@@ -487,13 +510,22 @@ function makeStrip(address, title, isInput) {
       shown = state;
       const called = title(state);
       name.textContent = called;
-      detail.textContent = state.detail;
+      // Silent without its own mute: which VCA does it takes the line of the device, so no fader moves.
+      const by = state.muted_by ?? [];
+      detail.textContent = by.length > 0 ? `Muted by VCA ${by.join(", ")}` : state.detail;
+      // At the button too: on hover, and as its description for a screen reader.
+      mute.title = by.length > 0 ? detail.textContent : "";
+      safe.setAttribute("aria-pressed", String(Boolean(state.recall_safe)));
+      safe.setAttribute("aria-label", `Safe from scenes: ${called}`);
       mute.setAttribute("aria-pressed", String(state.muted));
       mute.setAttribute("aria-label", `Mute ${called}`);
       meter.setAttribute("aria-label", `Level of ${called}`);
       slider.setAttribute("aria-label", `Gain of ${called}`);
       more.setAttribute("aria-label", `More of ${called}`);
-      if (isInput) {
+      if (isVca) {
+        spill.setAttribute("aria-pressed", String(spilled === state.name));
+        spill.setAttribute("aria-label", `Spill ${called}`);
+      } else if (isInput) {
         // A pult older than these says nothing of them: they read as off.
         gate.update(state.gate ?? 0, called);
         comp.update(state.comp ?? 0, called);
@@ -515,21 +547,56 @@ function makeStrip(address, title, isInput) {
 
 // Keeps one strip per key: a new key is a new strip, a key that went takes its strip along.
 function showStrips(list, strips, wanted) {
-  element(`${list.id}-empty`).hidden = wanted.length > 0;
+  const empty = element(`${list.id}-empty`);
+  if (empty !== null) {
+    empty.hidden = wanted.length > 0;
+  }
   const keys = wanted.map((entry) => entry.key);
   const same = strips.size === keys.length && keys.every((key) => strips.has(key));
   if (!same) {
     strips.clear();
     list.replaceChildren();
     for (const entry of wanted) {
-      const strip = makeStrip(entry.address, (state) => state.title, entry.isInput);
+      const strip = makeStrip(entry.address, (state) => state.title, entry.kind);
       strips.set(entry.key, strip);
       list.append(strip.node);
     }
   }
   for (const entry of wanted) {
-    strips.get(entry.key).update(entry.state);
+    const strip = strips.get(entry.key);
+    strip.update(entry.state);
+    strip.node.hidden = entry.away === true;
   }
+  // A spilled VCA without a member here leaves no heading over nothing.
+  element(`${list.id}-section`).hidden = wanted.length > 0 && wanted.every((entry) => entry.away);
+}
+
+// The name of the VCA whose members alone are in view, in this page only.
+let spilled = null;
+const vcaStrips = new Map();
+
+// `named`: what the strips of the inputs and buses are called, by number and by name.
+function showVcas(vcas, named) {
+  if (!vcas.some((vca) => vca.name === spilled)) {
+    spilled = null; // It went with its profile.
+  }
+  showStrips(
+    element("vcas"),
+    vcaStrips,
+    vcas.map((vca) => ({
+      key: vca.name,
+      address: `vca/${vca.name}`,
+      kind: "vca",
+      state: {
+        ...vca,
+        title: vca.name,
+        detail: [...vca.inputs, ...vca.buses].map((key) => named.get(key) ?? key).join(", "),
+        peak_db: null,
+      },
+    })),
+  );
+  element("vcas-section").hidden = vcas.length === 0;
+  return vcas.find((vca) => vca.name === spilled);
 }
 
 const inputStrips = new Map();
@@ -591,13 +658,19 @@ function show(state) {
     `Running for ${clock(state.elapsed_s)}, ` +
     `${tenths.format(state.dropouts_per_hour)} dropouts per hour, ${state.glitches} glitches`;
   showScenes(state.scenes ?? []);
+  const named = new Map([
+    ...state.inputs.map((input) => [input.number, input.label ?? input.name]),
+    ...state.buses.map((bus) => [bus.name, bus.label ?? bus.name]),
+  ]);
+  const spill = showVcas(state.vcas ?? [], named); // A pult older than VCAs says nothing of them.
   showStrips(
     element("inputs"),
     inputStrips,
     state.inputs.map((input) => ({
       key: `${input.number}/${input.name}`,
       address: `input/${input.number}`,
-      isInput: true,
+      kind: "input",
+      away: spill !== undefined && !spill.inputs.includes(input.number),
       state: {
         ...input,
         title: input.label ?? input.name,
@@ -613,7 +686,8 @@ function show(state) {
     state.buses.map((bus) => ({
       key: bus.name,
       address: `bus/${bus.name}`,
-      isInput: false,
+      kind: "bus",
+      away: spill !== undefined && !spill.buses.includes(bus.name),
       state: {
         ...bus,
         title: bus.label ?? bus.name,

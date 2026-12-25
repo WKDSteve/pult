@@ -15,11 +15,11 @@ use super::fader::fader;
 use super::knob::{format_pan, knob};
 use super::meter::{MeterState, meter, meter_scale};
 use super::scale::format_db;
-use super::toggle::toggle;
+use super::toggle::{Role, toggle};
 use crate::binding::{Binding, Value, Values};
 use crate::layout::{Control, Element, Meters, Owner, Place, Strip, StripStyle, Zone};
 use crate::theme::Theme;
-use pult_core::view::{Action, GAIN_RANGE_DB, MixerView, SourceKind};
+use pult_core::view::{Action, BusView, GAIN_RANGE_DB, InputView, MixerView, SourceKind};
 
 const HEADER_HEIGHT: f32 = 38.0;
 const PAN_HEIGHT: f32 = 58.0;
@@ -30,6 +30,8 @@ const DYNAMICS_HEIGHT: f32 = 64.0;
 const DIAL_SIZE: f32 = 26.0;
 const MUTE_SOLO_HEIGHT: f32 = 30.0;
 const READOUT_HEIGHT: f32 = 42.0;
+/// How many lines of members the strip of a VCA has room for.
+const MEMBERS_SHOWN: usize = 4;
 /// Below this the fader is too short to use. The strip does not scroll up and down: a window too
 /// small even for this cuts it off at the bottom.
 pub const MIN_FADER_HEIGHT: f32 = 100.0;
@@ -198,11 +200,26 @@ fn readout(ui: &Ui, zone: Rect, gain_db: f32, note: Option<(String, Color32)>) {
     }
 }
 
+/// The line under the readout that names who mutes a strip; cut off, it says all of it on hover.
+/// Its place is made even with nothing to say: a line that comes and goes would change the ids of
+/// everything drawn after it, and take a fader out of the hand.
+fn muted_line(ui: &mut Ui, zone: Rect, by: Option<&str>) {
+    let line = Rect::from_min_size(zone.min + vec2(0.0, 26.0), vec2(zone.width(), 14.0));
+    within(ui, line, Layout::top_down(Align::Center), |ui| {
+        if let Some(by) = by {
+            let text = RichText::new(by).font(Theme::value_font(9.0));
+            let color = Theme::current().palette.mute;
+            ui.add(Label::new(text.color(color)).truncate());
+        }
+    });
+}
+
 /// Whether the device or program behind `owner` is there; an owner the view lacks is not.
 fn present(view: &MixerView, owner: Owner) -> bool {
     match owner {
         Owner::Input(index) => view.inputs.get(index).is_some_and(|i| i.present),
         Owner::Bus(index) => view.buses.get(index).is_some_and(|b| b.present),
+        Owner::Vca(index) => index < view.vcas.len(),
     }
 }
 
@@ -302,9 +319,9 @@ impl<'v> Draw<'_, 'v> {
                 Layout::left_to_right(Align::Center),
                 |ui| {
                     // Dials stand apart by their own width; buttons need a gap.
-                    let buttons = parts
-                        .iter()
-                        .any(|part| matches!(part.control, Control::Toggle { .. }));
+                    let buttons = parts.iter().any(|part| {
+                        matches!(part.control, Control::Toggle { .. } | Control::Spill)
+                    });
                     let gap = if buttons { 4.0 } else { 0.0 };
                     ui.spacing_mut().item_spacing.x = gap;
                     #[allow(clippy::cast_precision_loss)]
@@ -316,6 +333,9 @@ impl<'v> Draw<'_, 'v> {
                                 let action =
                                     labelled(ui, self.values, binding, text, DIAL_SIZE, width);
                                 self.actions.extend(action);
+                            }
+                            (Control::Spill, _) => {
+                                self.spill(ui, vec2(width, m.button_height + 2.0));
                             }
                             _ => self.toggle(ui, part, vec2(width, m.button_height + 2.0)),
                         }
@@ -344,7 +364,14 @@ impl<'v> Draw<'_, 'v> {
                     self.readout(ui, rect, part);
                 }
             }
-            Zone::Info => self.device(ui, rect.shrink2(vec2(0.0, 6.0))),
+            Zone::Info => {
+                let rect = rect.shrink2(vec2(0.0, 6.0));
+                if parts.iter().any(|part| part.control == Control::Members) {
+                    self.members(ui, rect);
+                } else {
+                    self.device(ui, rect);
+                }
+            }
         }
     }
 
@@ -359,7 +386,8 @@ impl<'v> Draw<'_, 'v> {
                     SourceKind::Device => "DEV",
                     SourceKind::Program => "APP",
                 };
-                let detail = format!("{kind} · {}", format_rate(input.sample_rate));
+                let rate = format_rate(input.sample_rate);
+                let detail = with_safe(format!("{kind} · {rate}"), input.recall_safe);
                 header(
                     ui,
                     rect,
@@ -378,9 +406,15 @@ impl<'v> Draw<'_, 'v> {
                     rect,
                     bus.shown_name(),
                     &bus.name,
-                    &format_rate(bus.sample_rate),
+                    &with_safe(format_rate(bus.sample_rate), bus.recall_safe),
                     !bus.present,
                 );
+            }
+            Owner::Vca(index) => {
+                let Some(vca) = view.vcas.get(index) else {
+                    return;
+                };
+                header(ui, rect, &vca.name, &vca.name, "VCA", false);
             }
         }
     }
@@ -398,6 +432,67 @@ impl<'v> Draw<'_, 'v> {
             ui.label(RichText::new("OUTPUT").size(9.0).color(p.text_faint));
             ui.add(Label::new(RichText::new(&bus.device).size(11.0).color(p.text_dim)).wrap());
         });
+    }
+
+    /// The members of a VCA, by the names their strips show.
+    fn members(&self, ui: &mut Ui, rect: Rect) {
+        let p = &Theme::current().palette;
+        let view = self.view();
+        let Owner::Vca(index) = self.owner else {
+            return;
+        };
+        let Some(vca) = view.vcas.get(index) else {
+            return;
+        };
+        let inputs = vca.inputs.iter().filter_map(|&i| view.inputs.get(i));
+        let buses = vca.buses.iter().filter_map(|&b| view.buses.get(b));
+        let names: Vec<&str> = (inputs.map(InputView::shown_name))
+            .chain(buses.map(BusView::shown_name))
+            .collect();
+        within(ui, rect, Layout::top_down(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.label(RichText::new("MEMBERS").size(9.0).color(p.text_faint));
+            // What does not fit is counted; the hover text has them all.
+            let shown = if names.len() > MEMBERS_SHOWN {
+                MEMBERS_SHOWN - 1
+            } else {
+                names.len()
+            };
+            let mut lines: Vec<String> = names[..shown].iter().map(|&n| n.to_owned()).collect();
+            if shown < names.len() {
+                lines.push(format!("+{} more", names.len() - shown));
+            }
+            for line in lines {
+                let line = RichText::new(line).size(10.5).color(p.text_dim);
+                ui.add(Label::new(line).truncate())
+                    .on_hover_text(names.join("\n"));
+            }
+        });
+    }
+
+    /// The button that leaves only the members of a VCA in view.
+    fn spill(&mut self, ui: &mut Ui, size: Vec2) {
+        let Owner::Vca(index) = self.owner else {
+            return;
+        };
+        let Some(vca) = self.view().vcas.get(index) else {
+            return;
+        };
+        let mut on = self.values.spill == Some(index);
+        let label = format!("{} spill", vca.name);
+        if toggle(ui, &mut on, "SPILL", &label, Role::Assign, size).changed() {
+            self.values.spill = on.then_some(index);
+        }
+    }
+
+    /// Who mutes the owner of this strip beside its own button: `VCA Drums`.
+    fn muted_by(&self) -> Option<String> {
+        let by = match self.owner {
+            Owner::Input(index) => self.view().input_muted_by(index),
+            Owner::Bus(index) => self.view().bus_muted_by(index),
+            Owner::Vca(_) => Vec::new(),
+        };
+        (!by.is_empty()).then(|| format!("VCA {}", by.join(", ")))
     }
 
     /// A pan knob, or the pan as text under it.
@@ -435,7 +530,13 @@ impl<'v> Draw<'_, 'v> {
             return;
         };
         let label = binding.title(self.view());
-        if toggle(ui, &mut on, text, &label, *role, size).changed() {
+        let mut button = toggle(ui, &mut on, text, &label, *role, size);
+        if *role == Role::Mute
+            && let Some(by) = self.muted_by()
+        {
+            button = button.on_hover_text(format!("muted by {by}"));
+        }
+        if button.changed() {
             self.write(binding, Value::Switch(on));
         }
     }
@@ -487,9 +588,9 @@ impl<'v> Draw<'_, 'v> {
         }
     }
 
-    /// The gain as text, with a note on the owner under it: dropouts or drift of an input, the
-    /// clip lamp or the limiter of a bus.
-    fn readout(&mut self, ui: &Ui, zone: Rect, part: &Element) {
+    /// The gain as text, with a note on the owner under it: the VCA that mutes it, dropouts or drift
+    /// of an input, the clip lamp or the limiter of a bus.
+    fn readout(&mut self, ui: &mut Ui, zone: Rect, part: &Element) {
         let p = &Theme::current().palette;
         let (Control::Readout, Some(binding)) = (&part.control, part.bind) else {
             return;
@@ -527,8 +628,13 @@ impl<'v> Draw<'_, 'v> {
                         .or_else(|| loudness_note(short_term).map(|text| (text, p.text_faint)))
                 })
             }
+            Owner::Vca(_) => None,
         };
+        // Silent while its own mute button is dark: nothing else explains that.
+        let by = self.muted_by();
+        let note = note.filter(|_| by.is_none());
         readout(ui, zone, shown_gain(gain), note);
+        muted_line(ui, zone, by.as_deref());
     }
 }
 
@@ -559,6 +665,15 @@ pub fn shown_gain(db: f32) -> f32 {
         f32::NEG_INFINITY
     } else {
         db
+    }
+}
+
+/// The detail of a strip, marked when scenes leave it alone.
+fn with_safe(detail: String, recall_safe: bool) -> String {
+    if recall_safe {
+        detail + " · SAFE"
+    } else {
+        detail
     }
 }
 

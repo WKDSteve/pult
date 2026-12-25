@@ -86,6 +86,100 @@ fn mute_and_solo_buttons_switch_the_input() {
 }
 
 #[test]
+fn a_muted_vca_is_named_on_its_members_and_leaves_their_buttons_dark() {
+    let mut harness = harness();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("VCA Musik").is_none());
+    harness.get_by_label("Musik mute").click();
+    let view = desk_view(&mut harness);
+    assert!(view.vcas[0].muted && !view.inputs[SPOTIFY].muted);
+    let named = harness.query_all_by_label("VCA Musik").count();
+    assert_eq!(named, view.vcas[0].inputs.len());
+}
+
+#[test]
+fn spill_shows_only_the_members_and_asks_the_desk_nothing() {
+    let mut harness = harness();
+    harness.run_steps(2);
+    let other = "Analogue 1 + 2 (2- Focusrite USB Audio) mute";
+    let there = |harness: &Harness<'_, App>, label: &str| harness.query_by_label(label).is_some();
+    assert!(there(&harness, other) && there(&harness, "A1 mute"));
+    harness.get_by_label("Musik spill").click();
+    harness.run_steps(2);
+    assert!(there(&harness, "Spotify.exe mute") && there(&harness, "Musik mute"));
+    assert!(!there(&harness, other) && !there(&harness, "A1 mute"));
+    harness.get_by_label("Musik spill").click();
+    harness.run_steps(2);
+    assert!(there(&harness, other) && there(&harness, "A1 mute"));
+    assert_eq!(harness.state().actions, []);
+}
+
+#[test]
+fn a_mute_of_a_vca_does_not_take_a_fader_out_of_the_hand() {
+    let mut harness = harness();
+    harness.run_steps(2);
+    let center = harness.get_by_label("Spotify.exe gain dB").rect().center();
+    harness.hover_at(center);
+    harness.drag_at(center);
+    harness.run_steps(1);
+    let mute = Action::VcaMute {
+        vca: 0,
+        muted: true,
+    };
+    harness.state_mut().desk.act(mute).expect("a VCA there is");
+    harness.run_steps(1);
+    harness.hover_at(center - vec2(0.0, 30.0));
+    harness.run_steps(1);
+    harness.drop_at(center - vec2(0.0, 30.0));
+    let gain = desk_view(&mut harness).inputs[SPOTIFY].gain_db;
+    assert!(gain > -3.0 + 1.0, "gain {gain}");
+}
+
+#[test]
+fn in_a_narrow_window_the_vcas_scroll_with_the_inputs() {
+    let mut harness = harness();
+    harness.run_steps(2);
+    let left = |harness: &Harness<'_, App>, label: &str| harness.get_by_label(label).rect().left();
+    assert!(left(&harness, "Musik mute") > left(&harness, "Spotify.exe mute"));
+    harness.set_size(vec2(640.0, 760.0));
+    harness.run_steps(2);
+    let first = "CABLE Output (VB-Audio Virtual Cable) mute";
+    assert!(left(&harness, "Musik mute") < left(&harness, first));
+    harness.get_by_label("Musik spill").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().state.spill(), Some("Musik"));
+}
+
+#[test]
+fn a_vca_that_goes_away_ends_its_spill() {
+    let mut state = ConsoleState::default();
+    let mut view = FakeDesk::new().view();
+    state.set_spill(Some("Musik"));
+    state.take(&view);
+    assert_eq!(state.spill(), Some("Musik"));
+    view.vcas.clear();
+    state.take(&view);
+    assert_eq!(state.spill(), None);
+}
+
+#[test]
+fn the_fader_and_the_safe_button_of_a_vca_reach_the_desk() {
+    let mut harness = harness();
+    harness.run_steps(2);
+    harness.get_by_label("Musik recall safe").click();
+    harness.run_steps(2);
+    let center = harness.get_by_label("Musik gain dB").rect().center();
+    harness.hover_at(center);
+    harness.drag_at(center);
+    harness.run_steps(1);
+    harness.hover_at(center + vec2(0.0, 30.0));
+    harness.run_steps(1);
+    harness.drop_at(center + vec2(0.0, 30.0));
+    let vca = desk_view(&mut harness).vcas[0].clone();
+    assert!(vca.recall_safe && vca.gain_db < -1.0, "{}", vca.gain_db);
+}
+
+#[test]
 fn a_bus_button_routes_and_the_desk_can_refuse() {
     let mut harness = harness();
     harness.run_steps(2);
@@ -642,16 +736,17 @@ fn inputs_of_the_same_name_keep_their_own_crosspoints() {
 #[test]
 fn a_label_names_the_strip_and_the_matrix_row() {
     let mut harness = harness();
-    harness.state_mut().label = Some((SPOTIFY, "Musik".to_owned()));
+    harness.state_mut().label = Some((SPOTIFY, "Radio".to_owned()));
     harness.run_steps(2);
-    harness.get_by_label("Musik").hover();
-    harness.get_by_label("Musik mute").click();
+    // Its strip, and the list of members of the VCA it is in.
+    assert_eq!(harness.query_all_by_label("Radio").count(), 2);
+    harness.get_by_label("Radio mute").click();
     assert!(desk_view(&mut harness).inputs[SPOTIFY].muted);
     assert!(harness.query_by_label("Spotify.exe mute").is_none());
 
     harness.state_mut().state.tab = Tab::Matrix;
     harness.run_steps(2);
-    harness.get_by_label("Musik to A1").click();
+    harness.get_by_label("Radio to A1").click();
     assert_eq!(desk_view(&mut harness).inputs[SPOTIFY].buses, [0, 1]);
 }
 

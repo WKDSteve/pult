@@ -15,7 +15,7 @@ use crate::ramp::MAX_RAMP_MS;
 use crate::vca::{VcaChange, effective_gain_db, effective_mute};
 
 pub use crate::binding::{
-    AddressError, BandParam, Binding, BusParam, InputParam, Value, action_gain,
+    AddressError, BandParam, Binding, BusParam, InputParam, Value, VcaParam, action_gain,
 };
 pub use crate::eq::{Band, BandChange, BandKind, EQ_BANDS};
 pub use crate::limiter::{LimitChange, LimitSettings};
