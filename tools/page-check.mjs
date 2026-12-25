@@ -568,7 +568,7 @@ try {
   const sent = [];
   deck.on("request", (request) => {
     if (request.url().endsWith("/api/pult/ops")) {
-      sent.push({ ...request.postDataJSON(), at: Date.now() });
+      sent.push(request.postDataJSON());
     }
   });
   await deck.goto(`${origin}/`);
@@ -619,9 +619,12 @@ try {
   check("a fader has the width of its strip", at.width > 300, `${at.width} px`);
   await finger("touchEnd");
   await pause(500);
-  const spaces = sent.slice(1).map((op, i) => op.at - sent[i].at);
+  // The browser's own clock: the event of a request reaches Node late on a busy machine, by a different time each.
+  const starts = await deck.evaluate(() => performance.getEntriesByType("resource")
+    .filter((entry) => entry.name.endsWith("/api/pult/ops")).map((entry) => entry.startTime));
+  const spaces = starts.slice(1).map((start, i) => Math.round(start - starts[i]));
   check("it is heard while it moves, at most five times a second",
-    sent.length >= 3 && spaces.every((ms) => ms >= 180), spaces.join(" "));
+    starts.length === sent.length && sent.length >= 3 && spaces.every((ms) => ms >= 180), spaces.join(" "));
   check("each step glides", sent.every((op) => op.ramp_ms === 200));
   check("the last value goes out", sent.at(-1)?.value === inHand && (await shownGain()) === inHand,
     `${sent.at(-1)?.value} / ${inHand}`);
