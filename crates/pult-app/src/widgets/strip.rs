@@ -134,7 +134,6 @@ impl Zones {
     }
 }
 
-/// What the record button says on hover while nothing is recorded.
 /// What hovering the kind of a program input tells. pult cannot silence the program itself: muting it in Windows silences
 /// what pult takes from it too (measured), so the user gives it an output of its own.
 pub const PROGRAM_HINT: &str = "Windows plays this program too, next to pult\n\
@@ -144,6 +143,7 @@ pub const PROGRAM_HINT: &str = "Windows plays this program too, next to pult\n\
     3. Output device: one that nothing is connected to\n\
     do not mute it there: pult would get silence";
 
+/// What the record button says on hover while nothing is recorded.
 const RECORD_HINT: &str =
     "records what the bus plays\nright click: every input into a file of its own";
 
