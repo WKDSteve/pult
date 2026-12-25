@@ -40,6 +40,7 @@ impl Source {
             Self::Desk(EventKind::Refused) => ("NOT YET", p.solo),
             Self::Desk(EventKind::Slow) => ("SLOW", p.solo),
             Self::Desk(EventKind::Recording) => ("REC END", p.solo),
+            Self::Desk(EventKind::Asks) => ("ASKS", p.solo),
             Self::Refused => ("REFUSED", p.mute),
             Self::Done => ("DONE", p.ok),
             Self::Settings => ("SETTINGS", p.mute),
@@ -239,6 +240,7 @@ mod tests {
         assert_eq!(tag(EventKind::Refused), "NOT YET");
         assert_eq!(tag(EventKind::Slow), "SLOW");
         assert_eq!(tag(EventKind::Recording), "REC END");
+        assert_eq!(tag(EventKind::Asks), "ASKS");
     }
 
     #[test]

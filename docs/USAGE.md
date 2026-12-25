@@ -111,11 +111,28 @@ Verschwindet ein Gerät während des Laufs (USB gezogen, in Windows deaktiviert,
   fehlt ein Bus, hört man ihn nicht, seine Eingänge laufen auf den anderen Bussen weiter.
 - pult sucht das Gerät jede Sekunde unter dem Namen aus `--from`, `--to` oder dem Profil. Deshalb findet es das Gerät auch
   dann wieder, wenn Windows die Nummer im Namen ändert (`2- Focusrite` wird zu `3- Focusrite`).
-- Kommt das Gerät mit einer anderen Abtastrate zurück als beim Start, meldet pult das einmal und wartet, bis die Rate
-  wieder stimmt (oder pult neu startet). Ein
-  Eingang muss mit derselben Kanalzahl zurückkommen, sonst hilft nur ein Neustart von pult.
+- Kommt das Gerät mit einer anderen Abtastrate zurück als beim Start, spielt es trotzdem weiter; siehe unten.
 - Auch ein Gerät, das ohne Fehlermeldung einfach keine Daten mehr liefert, gilt nach zwei Sekunden als weg.
 - Beim Start müssen alle Geräte da sein; fehlt eines, startet pult nicht. Ausnahme: ein Bus mit Ersatzgerät, siehe unten.
+
+**Andere Abtastrate:** Kommt ein Gerät mit einer anderen Rate zurück (jemand hat sie in Windows umgestellt, oder ein
+anderes Programm), entscheidet `on_new_rate` oben im Profil, während des Laufs `rate rebuild|ask|refuse`, im Fenster die Wahl unter
+**Options**:
+
+| Wert | im Fenster | Was geschieht |
+|---|---|---|
+| `rebuild` (Standard) | Let it play on | Das Gerät spielt weiter, pult meldet die neue Rate einmal |
+| `ask` | Ask me | Das Gerät bleibt weg, bis du antwortest: im Fenster ein Dialog, sonst `rate accept <Ziel>` oder `rate decline <Ziel>` |
+| `refuse` | Wait until it is set back | Das Gerät bleibt weg, bis seine Rate wieder stimmt |
+
+- Ein **Eingang** bekommt neue Puffer für die neue Rate. Er ist dabei kurz still; Gain, Mute, Routing und Effekte bleiben,
+  die anderen Eingänge spielen ohne Unterbrechung weiter. Das gilt genauso, wenn er mit einer anderen Kanalzahl zurückkommt.
+- Ein **Bus** behält seine Rate, und Windows rechnet seinen Ton für das Gerät um. Auf anderen Systemen muss das Gerät die
+  Rate des Busses selbst anbieten, sonst bleibt es weg.
+- Ein Ja oder Nein gilt für genau diese Rate. Kommt das Gerät später mit einer dritten, fragt pult neu. Ein Nein lässt sich
+  mit `rate accept <Ziel>` oder unter **Options** zurücknehmen.
+- Welches Gerät auf eine Antwort wartet, zeigen `show`, `pult show` und die Fernseite; beantworten lässt sich die Frage dort
+  auf der Fernseite nicht.
 
 **Ersatzgerät:** Steht im Profil am Bus ein `backup = "…"`, spielt der Bus dort weiter, solange sein Gerät weg ist:
 
@@ -135,9 +152,8 @@ Verschwindet ein Gerät während des Laufs (USB gezogen, in Windows deaktiviert,
 - Das Ersatzgerät darf nicht das Gerät eines Busses sein, auch nicht das eigene unter einem anderen Namensteil,
   sonst meldet pult es beim Start und der Bus läuft ohne Ersatz.
 - Fehlt das eigene Gerät schon beim Start, beginnt der Bus gleich auf dem Ersatz und wechselt später wie oben zurück. Er
-  läuft dann mit der Abtastrate des Ersatzes: Kommt das eigene Gerät mit einer anderen, bleibt der Bus auf dem Ersatz und
-  pult sagt es; nach einem Neustart der Route spielt er wieder auf dem eigenen. Fehlt auch der Ersatz, startet die Route
-  nicht.
+  läuft dann mit der Abtastrate des Ersatzes; hat das eigene Gerät eine andere, gilt `on_new_rate` (oben). Fehlt auch der
+  Ersatz, startet die Route nicht.
 - Lautstärke, EQ und Limiter des Busses gelten auf dem Ersatz unverändert: vorher prüfen, ob er dort nicht zu laut ist.
 
 ### Mehr Eingänge mischen
@@ -171,6 +187,7 @@ Ausgangsgerät) und welcher Eingang auf welche Busse geht. Ein kommentiertes Bei
 
 ```toml
 latency_ms = 40
+on_new_rate = "rebuild"    # optional: rebuild, ask oder refuse (Abschnitt 4, Andere Abtastrate)
 
 [[bus]]
 name = "A1"                # 1 bis 8 Zeichen: Buchstaben, Ziffern, - oder _
@@ -750,7 +767,8 @@ Eingängen und Bussen; einen Namen aus mehreren Wörtern vervollständigt es Wor
 
 ## 9. Beim Anmelden starten
 
-**Options** im Fenster (in der Kopfzeile, ohne offenes Profil auf dem Startbildschirm) hat zwei Häkchen:
+**Options** im Fenster (in der Kopfzeile, ohne offenes Profil auf dem Startbildschirm) hat zwei Häkchen für den Start
+(und, solange eine Route spielt, die Wahl aus Abschnitt 4, Andere Abtastrate):
 
 - **Start with Windows** (auf Linux und macOS **Start on login**): pult startet, sobald du dich anmeldest. Standard: aus.
   Dasselbe Häkchen steht im Tray-Menü.
@@ -770,10 +788,11 @@ gestartet, zeigt es unter Windows einen Fehler, der den Start beendet, in einem 
 |---|---|
 | `no device matches "…"` | Name falsch geschrieben oder Gerät nicht angesteckt: `pult devices` |
 | `"…" matches several devices: …` | einen längeren, eindeutigen Teil des Namens nehmen |
-| `… came back at 44100 Hz instead of 48000 Hz` | ein verlorenes Gerät kam mit anderer Rate zurück: Rate zurückstellen oder pult neu starten |
+| `… came back at 44100 Hz instead of 48000 Hz` | ein verlorenes Gerät kam mit anderer Rate zurück und `on_new_rate` ist `refuse` (oder das System kann nicht umrechnen): Rate zurückstellen oder `rate rebuild` |
+| `… is back at …; it stays away until you say: …` | `on_new_rate` ist `ask`: mit `rate accept <Ziel>` oder `rate decline <Ziel>` antworten |
 | `… uses the sample format …` | das Gerät meldet im Shared Mode kein 32-Bit-Float; anderes Gerät oder Treiber |
 | `… is there but does not open yet: …` | ein verlorenes Gerät ist wieder da, passt aber nicht (Abtastrate, Format); pult versucht es weiter |
-| `… came back with … channels instead of …` | ein Eingang kam mit anderer Kanalzahl zurück; pult neu starten |
+| `… came back with … channels instead of …` | ein Eingang kam mit anderer Kanalzahl zurück und `on_new_rate` ist `refuse`: Kanalzahl zurückstellen oder `rate rebuild` |
 | `buses … both play on …` | zwei Busse eines Profils nennen dasselbe Ausgangsgerät |
 | `… feeds bus "…", which is not defined` | im Profil fehlt ein `[[bus]]` mit diesem Namen, oder er ist anders geschrieben |
 | `unknown field …` | Tippfehler im Profil; die Meldung nennt Zeile und erlaubte Schlüssel |

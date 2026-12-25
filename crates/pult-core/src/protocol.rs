@@ -15,6 +15,7 @@ use crate::control::{Command, Target};
 use crate::eq::{Band, BandChange, BandKind};
 use crate::limiter::{LimitChange, LimitSettings};
 use crate::multiband::MultibandParam;
+use crate::newrate::{Format, OnNewRate};
 use crate::strip::StripChange;
 use crate::vca::VcaChange;
 use crate::view::{Action, BusView, EventKind, EventView, GAIN_RANGE_DB, InputView, MeterPoint};
@@ -56,6 +57,13 @@ pub struct State {
     /// Solo on a monitor bus listens before the fader (PFL) instead of after it (AFL).
     #[serde(default)]
     pub pfl: bool,
+    /// What happens with a device that comes back in another format; a run older than the
+    /// setting refuses it.
+    #[serde(default = "refused")]
+    pub on_new_rate: OnNewRate,
+    /// The devices that wait for an answer about their new format, or got a no.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rate_questions: Vec<RateQuestionState>,
     /// The VCA groups, in profile order; none from a run older than them.
     #[serde(default)]
     pub vcas: Vec<VcaState>,
@@ -77,6 +85,22 @@ pub struct VcaState {
     pub inputs: Vec<usize>,
     /// The names of the buses in it.
     pub buses: Vec<String>,
+}
+
+/// A device that is back in another format.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RateQuestionState {
+    /// Whose device it is: `input/2` or `bus/A1`, as in the addresses.
+    pub target: String,
+    /// The two in words (`A1 Focusrite`).
+    pub label: String,
+    /// What the route was made for.
+    pub was: Format,
+    /// What it is now.
+    pub now: Format,
+    /// Someone said no; it may still be taken.
+    #[serde(default)]
+    pub declined: bool,
 }
 
 /// Where the input meters measure.
@@ -419,7 +443,7 @@ impl EventState {
                 EventKind::Lost => EventType::Lost,
                 EventKind::Back => EventType::Back,
                 // A client of before recordings knows no other word for "it does not go on".
-                EventKind::Refused | EventKind::Recording => EventType::Refused,
+                EventKind::Refused | EventKind::Recording | EventKind::Asks => EventType::Refused,
                 EventKind::Slow => EventType::Slow,
             },
             text: event.text.clone(),
@@ -469,6 +493,23 @@ impl State {
             midi: view.midi.clone(),
             talk: view.talk,
             pfl: view.pfl,
+            on_new_rate: view.on_new_rate,
+            rate_questions: view
+                .rate_questions
+                .iter()
+                .filter_map(|asked| {
+                    Some(RateQuestionState {
+                        target: match asked.target {
+                            Target::Input(input) => format!("input/{}", input + 1),
+                            Target::Bus(bus) => format!("bus/{}", view.buses.get(bus)?.name),
+                        },
+                        label: asked.label.clone(),
+                        was: asked.was,
+                        now: asked.now,
+                        declined: asked.declined,
+                    })
+                })
+                .collect(),
             vcas: view
                 .vcas
                 .iter()
@@ -487,6 +528,11 @@ impl State {
 
 fn owned(names: &[&str]) -> Vec<String> {
     names.iter().map(|&name| name.to_owned()).collect()
+}
+
+/// What a run did with a device in another format before that could be set.
+fn refused() -> OnNewRate {
+    OnNewRate::Refuse
 }
 
 /// A bus compressor is all compressed in a state that does not say.
@@ -665,6 +711,21 @@ pub enum Op {
         /// Where to.
         value: MeterPlace,
     },
+    /// Says what to do with a device that comes back in another format.
+    OnNewRate {
+        /// The setting.
+        value: OnNewRate,
+    },
+    /// Answers one of the `rate_questions`.
+    TakeRate {
+        /// `input/2` or `bus/A1`.
+        target: String,
+        /// Take it, or let it stay away.
+        accept: bool,
+        /// The rate that was asked about; an answer to a question that changed since is refused.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rate: Option<u32>,
+    },
     /// Saves the current state to the profile the route came from. A variant with fields,
     /// empty as they are: serde would let anything pass beside a unit variant.
     Save {},
@@ -700,6 +761,17 @@ impl Op {
                     address: format!("vca/{name}/{param}"),
                     value,
                     ramp_ms: (ramp_ms > 0).then_some(ramp_ms),
+                });
+            }
+            Command::OnNewRate(value) => return Some(Self::OnNewRate { value: *value }),
+            Command::TakeRate(target, accept) => {
+                return Some(Self::TakeRate {
+                    target: match *target {
+                        Target::Input(input) => format!("input/{}", input + 1),
+                        Target::Bus(to) => format!("bus/{}", bus(to)?),
+                    },
+                    accept: *accept,
+                    rate: None,
                 });
             }
             Command::Learn(target) => {
@@ -758,12 +830,33 @@ impl Op {
                 MeterPlace::Pre => MeterPoint::PreFader,
                 MeterPlace::Post => MeterPoint::PostFader,
             })),
+            Self::OnNewRate { value } => Ok(Action::OnNewRate(*value)),
+            Self::TakeRate {
+                target,
+                accept,
+                rate,
+            } => Ok(Action::TakeRate {
+                target: place_of(target, view)?,
+                rate: *rate,
+                accept: *accept,
+            }),
             Self::Save {} => Ok(Action::SaveProfile { path: None }),
             Self::Stop {} => Err("ending the route is not for the desk".to_owned()),
             Self::Learn { .. } | Self::Unlearn { .. } => {
                 Err("MIDI bindings are not for the desk".to_owned())
             }
         }
+    }
+}
+
+/// The input or bus that `address` (`input/2`, `bus/A1`) names in `view`.
+fn place_of(address: &str, view: &MixerView) -> Result<Target, String> {
+    // Every input and bus has a gain: what its address names is what this one does.
+    match Binding::parse(&format!("{address}/gain"), view) {
+        Ok(Binding::Input(input, InputParam::Gain)) => Ok(Target::Input(input)),
+        Ok(Binding::Bus(bus, BusParam::Gain)) => Ok(Target::Bus(bus)),
+        Ok(_) => Err(format!("{address} is no input and no bus")),
+        Err(why) => Err(why.to_string()),
     }
 }
 
@@ -870,6 +963,8 @@ fn set_of(command: &Command) -> Option<(Place, String, OpValue, u32)> {
         // The limiter of an input has no lookahead.
         Command::InputLimit(_, LimitChange::Lookahead(_))
         | Command::Vca(..)
+        | Command::OnNewRate(_)
+        | Command::TakeRate(..)
         | Command::Scene(_)
         | Command::Learn(_)
         | Command::Unlearn(_)
@@ -1692,6 +1787,77 @@ mod tests {
             refused(r#"{"op":"set","address":"matrix/1/A1","value":true,"ramp_ms":100}"#)
                 .contains("can ramp")
         );
+    }
+
+    #[test]
+    fn a_question_about_a_new_rate_is_told_and_answered() {
+        let format = |rate| Format { rate, channels: 2 };
+        let asked = |target, label: &str| crate::newrate::RateQuestion {
+            target,
+            label: label.to_owned(),
+            was: format(48_000),
+            now: format(44_100),
+            declined: false,
+        };
+        let mut desk = FakeDesk::new();
+        let mut view = desk.view();
+        view.on_new_rate = OnNewRate::Ask;
+        view.rate_questions = vec![
+            asked(Target::Input(1), "[2] Mic"),
+            asked(Target::Bus(0), "A1 Focusrite"),
+        ];
+        let state = State::new(&view, Vec::new());
+        let json = serde_json::to_value(&state).expect("a state");
+        assert_eq!(json["on_new_rate"], "ask");
+        assert_eq!(json["rate_questions"][0]["target"], "input/2");
+        assert_eq!(json["rate_questions"][1]["target"], "bus/A1");
+        assert_eq!(json["rate_questions"][1]["now"]["rate"], 44_100);
+        let read: State = serde_json::from_value(json.clone()).expect("reads back");
+        assert_eq!(read, state);
+        // A run from before the setting.
+        let mut old = json;
+        let fields = old.as_object_mut().expect("an object");
+        fields.remove("on_new_rate");
+        fields.remove("rate_questions");
+        let read: State = serde_json::from_value(old).expect("an old state");
+        assert_eq!(read.on_new_rate, OnNewRate::Refuse);
+        assert_eq!(read.rate_questions, []);
+        // What a console sends arrives as the same action.
+        for (command, action) in [
+            (
+                Command::OnNewRate(OnNewRate::Refuse),
+                Action::OnNewRate(OnNewRate::Refuse),
+            ),
+            (
+                Command::TakeRate(Target::Bus(0), true),
+                Action::TakeRate {
+                    target: Target::Bus(0),
+                    rate: None,
+                    accept: true,
+                },
+            ),
+            (
+                Command::TakeRate(Target::Input(1), false),
+                Action::TakeRate {
+                    target: Target::Input(1),
+                    rate: None,
+                    accept: false,
+                },
+            ),
+        ] {
+            let op = Op::of_command(&command, &state).expect("an op");
+            let text = serde_json::to_string(&op).expect("json");
+            let read: Op = serde_json::from_str(&text).expect("reads back");
+            assert_eq!(read.action(&view), Ok(action));
+        }
+        for wrong in ["input/99", "vca/Drums", "matrix/1/A1", ""] {
+            let op = Op::TakeRate {
+                target: wrong.to_owned(),
+                accept: true,
+                rate: None,
+            };
+            assert!(op.action(&view).is_err(), "{wrong}");
+        }
     }
 
     #[test]

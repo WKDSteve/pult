@@ -178,6 +178,8 @@ impl Running {
             | Command::InputLimit(..) => self.input_eq(command),
             Command::Talk(on) => Ok(self.talk(*on)),
             Command::Pfl(on) => Ok(self.pfl(*on)),
+            Command::OnNewRate(on) => Ok(self.set_on_new_rate(*on)),
+            Command::TakeRate(target, accept) => self.take_rate(*target, None, *accept),
             Command::BusComp(bus, amount) => self.bus_comp(*bus, Some(*amount), None, None),
             Command::BusCompMix(bus, percent) => self.bus_comp(*bus, None, Some(*percent), None),
             Command::BusCompHpf(bus, hz) => self.bus_comp(*bus, None, None, Some(*hz)),
@@ -1154,7 +1156,7 @@ impl Running {
 
     /// One line per input, bus and VCA with its settings.
     fn show(&self) -> Vec<String> {
-        let mut lines = Vec::with_capacity(self.inputs.len() + self.buses.len());
+        let mut lines = self.waiting_lines();
         for (index, (input, spec)) in self.inputs.iter().zip(&self.spec.inputs).enumerate() {
             let buses: Vec<&str> = input
                 .routes

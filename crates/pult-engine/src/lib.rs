@@ -25,6 +25,7 @@ mod ffi;
 #[allow(unsafe_code)]
 mod ffi_unix;
 mod live;
+mod newrate;
 mod offline;
 mod presence;
 mod process;
@@ -49,11 +50,12 @@ use pult_core::busmix::MixMode;
 use pult_core::control::Target;
 use pult_core::eq::BandChange;
 use pult_core::limiter::LimitSettings;
+use pult_core::newrate::{Format, OnNewRate, RateQuestion, difference};
 use pult_core::vca::effective_gain_db;
 use pult_core::{
-    AutomixGroup, Band, BusHandle, Counter, DriftControl, InputConfig, InputControls, InputStage,
-    InputStats, Mixer, MixerInput, SelectError, Sine, connect_with, db_to_linear, ramp::Glide,
-    select,
+    AutomixGroup, Band, BusHandle, Counter, DriftControl, InputConfig, InputControls, InputDesk,
+    InputStage, InputStats, Mixer, MixerInput, SelectError, Sine, connect_with, db_to_linear,
+    ramp::Glide, select,
 };
 
 pub use desk::EngineDesk;
@@ -147,6 +149,15 @@ pub enum Error {
         /// Its channels when the route started.
         expected: usize,
     },
+    /// A device came back in another format, and the route asks before it takes it.
+    NewFormat {
+        /// The device.
+        device: String,
+        /// What its buffers were made for.
+        was: Format,
+        /// What it is now.
+        now: Format,
+    },
     /// A lost stream did not give its rings back, so the device cannot be opened again.
     Stranded {
         /// The device.
@@ -202,9 +213,12 @@ impl fmt::Display for Error {
                 expected,
             } => write!(
                 f,
-                "{device} came back with {channels} channels instead of {expected}; restart \
-                 pult to use it"
+                "{device} came back with {channels} channels instead of {expected}; set it \
+                 back, or let it play on: rate rebuild"
             ),
+            Self::NewFormat { device, was, now } => {
+                write!(f, "{device} came back at {}", difference(*now, *was))
+            }
             Self::Stranded { device } => write!(
                 f,
                 "{device}: its stream did not hand back its buffers; restart pult to use it"
@@ -658,6 +672,9 @@ pub struct RouteSpec {
     pub scenes: Vec<SceneSpec>,
     /// Solo on a monitor bus listens before the fader (PFL) instead of after it (AFL).
     pub pfl: bool,
+    /// What happens with a device that comes back at another rate, or an input with other
+    /// channels.
+    pub on_new_rate: OnNewRate,
     /// The VCA groups over its inputs and buses.
     pub vcas: Vec<VcaSpec>,
     /// The folder recordings go to, as a full path; `None` for `pult` in the user's music.
@@ -927,6 +944,8 @@ pub struct RunningInput {
     /// The rate its rings and resamplers were made for, in Hz: the device's, or for a
     /// program the rate of the first bus it feeds.
     pub sample_rate: u32,
+    /// The channels per frame they were made for.
+    pub channels: usize,
     /// Whether the device is playing; false while it is gone.
     pub present: bool,
     /// Times the device was lost so far.
@@ -1024,6 +1043,20 @@ pub enum Change {
         /// The input or bus, with the device's name now.
         label: String,
     },
+    /// The device plays on in another format than before.
+    NewRate {
+        /// The input or bus.
+        label: String,
+        /// What the device is now.
+        now: Format,
+        /// What the route was made for.
+        was: Format,
+        /// It is a bus: that stays as it is, and the audio system converts.
+        bus: bool,
+    },
+    /// The device is back in another format, and someone has to say whether to take it
+    /// ([`Running::take_rate`]); told once per format.
+    Asks(RateQuestion),
     /// The bus plays on its backup device until its own is back.
     Backup {
         /// The bus, with the name of its own device.
@@ -1062,6 +1095,33 @@ impl fmt::Display for Change {
                 write!(f, "{label} is there but does not open yet: {reason}")
             }
             Self::Back { label } => write!(f, "{label} is back"),
+            Self::NewRate {
+                label,
+                now,
+                was,
+                bus: true,
+            } => write!(
+                f,
+                "{label} runs at {} Hz now; the bus stays at {} Hz and the audio system converts",
+                now.rate, was.rate
+            ),
+            Self::NewRate {
+                label, now, was, ..
+            } => write!(
+                f,
+                "{label} runs at {} now; its buffers were made anew",
+                difference(*now, *was)
+            ),
+            Self::Asks(asked) => {
+                let name = asked.name();
+                write!(
+                    f,
+                    "{} is back at {}; it stays away until you say: rate accept {name}, or rate \
+                     decline {name}",
+                    asked.label,
+                    asked.difference()
+                )
+            }
             Self::Backup { label, device } => {
                 write!(f, "{label}: {device} plays instead until it is back")
             }
@@ -1103,6 +1163,8 @@ pub struct Running {
     _loudness: Option<LoudnessThread>,
     /// The recorder of every bus; it records only when asked to.
     recorders: Vec<recorder::Recorder>,
+    /// The way of new rings into the mixer of every bus ([`newrate`]).
+    doors: Vec<InputDesk>,
     /// The dim switch of every bus; not part of the spec, a route starts undimmed.
     dim: Vec<bool>,
     /// Someone talks: the talkback microphones are open and the monitor buses dimmed.
@@ -1243,8 +1305,9 @@ impl Running {
     /// The report that the device of `index` is there but does not open, once per reason; none
     /// for a device that is not plugged in.
     fn refuse(&mut self, index: usize, label: String, err: &Error) -> Option<Change> {
-        if is_absent(err) {
-            return None;
+        let asks = self.ask(index, err);
+        if is_absent(err) || matches!(err, Error::NewFormat { .. }) {
+            return asks;
         }
         let reason = readable(&err.to_string());
         self.slots[index]
@@ -1303,16 +1366,21 @@ impl Running {
             }
         } else if self.slots[index].own_due(now) {
             match self.probe_own(index) {
-                Ok(probe) => self.slots[index].probe = Some(probe),
+                Ok(probe) => {
+                    self.slots[index].probe = Some(probe);
+                    self.slots[index].asked = None;
+                }
                 Err(err) => changes.extend(self.refuse(index, self.own_label(index), &err)),
             }
         }
     }
 
     fn probe_own(&self, index: usize) -> Result<Probe, Error> {
-        let (bus, host) = self.device_bus(index)?;
+        let (_, host) = self.device_bus(index)?;
         let (device, name, config) = find_device(host, Role::Output, &self.slots[index].wanted)?;
-        require_rate(&name, &config, self.buses[bus].sample_rate)?;
+        let config = self.own_config(index, &name, config, |config, rate| {
+            at_rate(&device, &name, config, rate)
+        })?;
         Probe::open(&device, &config)
     }
 
@@ -1351,21 +1419,17 @@ impl Running {
         }
     }
 
-    /// Looks for the device of a closed slot and opens it, if it still runs at the rate its
-    /// buffers were made for.
+    /// Looks for the device of a closed slot and opens it. One in another format than its buffers
+    /// were made for is taken as [`RouteSpec::on_new_rate`] says.
     fn reopen(&mut self, index: usize) -> Result<(), Error> {
         let slot = &self.slots[index];
-        let expected = match index.checked_sub(self.inputs.len()) {
-            None => self.inputs[index].sample_rate,
-            Some(bus) => self.buses[bus].sample_rate,
-        };
         if slot.role == Role::Process {
             // A pattern keeps the program the input had, if it is back; else its rule picks.
             let found = process::find(&slot.wanted, Some(&self.inputs[index].name))?;
             let source = Source::Process {
                 pid: found.pid,
                 name: &found.name,
-                sample_rate: expected,
+                sample_rate: self.inputs[index].sample_rate,
             };
             return self.slots[index].open(&source, &self.xruns);
         }
@@ -1375,12 +1439,25 @@ impl Running {
             ));
         };
         let (device, name, config) = find_device(host, slot.role, &slot.wanted)?;
-        require_rate(&name, &config, expected)?;
+        let now = newrate::format_of(&config);
+        let bus = index >= self.inputs.len();
+        let config = if bus {
+            self.own_config(index, &name, config, |config, rate| {
+                at_rate(&device, &name, config, rate)
+            })?
+        } else {
+            self.fit_input(index, &name, now)?;
+            config
+        };
         let source = Source::Device {
             device: &device,
             config: &config,
         };
-        self.slots[index].open(&source, &self.xruns)
+        self.slots[index].open(&source, &self.xruns)?;
+        if bus {
+            self.tell_converted(index, now);
+        }
+        Ok(())
     }
 
     /// Updates the input or bus behind a slot after it closed or opened.
@@ -1525,18 +1602,6 @@ fn drop_backups(slots: &mut [Slot], taken: Vec<(usize, String)>) -> Vec<Change> 
         Change::NoBackup { reason }
     };
     taken.into_iter().map(without).collect()
-}
-
-/// Refuses a device whose rate is not the one its buffers were made for.
-fn require_rate(name: &str, config: &SupportedStreamConfig, expected: u32) -> Result<(), Error> {
-    if config.sample_rate() == expected {
-        return Ok(());
-    }
-    Err(Error::RateChanged {
-        device: name.to_owned(),
-        rate: config.sample_rate(),
-        expected,
-    })
 }
 
 /// `config` of the output `device` at `rate`. In shared mode Windows converts an output stream
@@ -1725,7 +1790,7 @@ struct FoundBus<T> {
 /// Chooses the output device of every bus, each device at most once: its own, or its backup when
 /// the own one is not plugged in. `find` looks a device up by the name of the profile and says its
 /// full one. A bus on its backup runs at the backup's rate, since nobody knows that of a device
-/// that is not there; its own device has to come back at it ([`require_rate`]).
+/// that is not there; its own device is converted to it when it comes ([`Running::own_config`]).
 fn find_buses<T>(
     spec: &RouteSpec,
     find: impl Fn(&str) -> Result<(T, String), Error>,
@@ -1816,6 +1881,21 @@ fn start_on_backup<T>(
             Error::InvalidRoute(format!("{missing}; {backup}"))
         }
     })
+}
+
+/// The rings of an input in `format` that hold `latency_ms`; which rate they give is the bus's.
+fn ring_config(format: Format, latency_ms: u32) -> InputConfig {
+    let (target, band, capacity) = buffering(format.rate, latency_ms);
+    InputConfig {
+        channels: format.channels,
+        input_rate: format.rate,
+        output_rate: format.rate,
+        capacity,
+        target,
+        band,
+        smoothing: DRIFT_SMOOTHING,
+        settle: SETTLE_SECONDS * format.rate as usize,
+    }
 }
 
 /// Where an input's rings go and how they buffer.
@@ -1944,18 +2024,11 @@ fn make_rings(
     controls.duck.set_all(input.duck);
     controls.sidechain.set_all(input.sidechain);
     controls.deess.set_all(input.deess);
-    let (target, band, capacity) =
-        buffering(sample_rate, input.latency_ms.unwrap_or(rings.latency_ms));
-    let ring = InputConfig {
+    let format = Format {
+        rate: sample_rate,
         channels: usize::from(channels),
-        input_rate: sample_rate,
-        output_rate: sample_rate,
-        capacity,
-        target,
-        band,
-        smoothing: DRIFT_SMOOTHING,
-        settle: SETTLE_SECONDS * sample_rate as usize,
     };
+    let ring = ring_config(format, input.latency_ms.unwrap_or(rings.latency_ms));
     // A ring for every bus, so the matrix can change while the route runs; the ones the
     // spec does not route stay closed and cost no processing.
     let bus_count = rings.bus_rates.len();
@@ -1992,6 +2065,7 @@ fn make_rings(
         controls,
         routes,
         sample_rate,
+        channels: format.channels,
         present: false,
         outages: 0,
     };
@@ -2076,6 +2150,7 @@ pub fn start(spec: &RouteSpec) -> Result<Running, Error> {
     let mut buses = Vec::with_capacity(spec.buses.len());
     let mut meters = Vec::with_capacity(spec.buses.len());
     let mut recorders = Vec::with_capacity(spec.buses.len());
+    let mut doors = Vec::with_capacity(spec.buses.len());
     for ((bus, found), mixer_inputs) in spec.buses.iter().zip(found_buses).zip(bus_inputs) {
         let (device, config) = found.device;
         let channels = usize::from(config.channels());
@@ -2093,6 +2168,7 @@ pub fn start(spec: &RouteSpec) -> Result<Running, Error> {
         };
         set_up_bus(&handle, spec, buses.len());
         recorders.push(recorder::attach(&mut mixer, channels, sample_rate));
+        doors.push(mixer.open_door());
         let mut slot = Slot::new(Role::Output, &bus.device, Feed::Bus(Box::new(mixer)), now);
         slot.backup.clone_from(&bus.backup);
         slot.on_backup = found.on_backup;
@@ -2120,6 +2196,7 @@ pub fn start(spec: &RouteSpec) -> Result<Running, Error> {
         spec: spec.clone(),
         _loudness: LoudnessThread::start(meters),
         recorders,
+        doors,
         dim: vec![false; spec.buses.len()],
         talk: false,
         alarm: alarm::Alarm::watching(),
@@ -2606,6 +2683,7 @@ mod tests {
             latency_ms: 40,
             scenes: Vec::new(),
             pfl: false,
+            on_new_rate: OnNewRate::default(),
             vcas: Vec::new(),
             record_dir: None,
         }

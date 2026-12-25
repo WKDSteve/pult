@@ -346,6 +346,37 @@ pub fn connect_with(
     config: InputConfig,
     controls: Arc<InputControls>,
 ) -> (Capture, MixerInput, InputHandle) {
+    let handle = InputHandle {
+        controls,
+        stats: Arc::new(InputStats::default()),
+        routed: Arc::new(AtomicBool::new(true)),
+        send: Arc::new(Glide::new(1.0)),
+        send_pre: Arc::new(AtomicBool::new(false)),
+    };
+    let (capture, input) = ring(config, &handle);
+    (capture, input, handle)
+}
+
+/// Makes the ring behind `handle` anew, for a device that came back with another rate or other
+/// channels: the controls, the counters and the routing stay the same objects. The ring starts
+/// closed and silent, for a mixer that runs ([`InputDesk::replace`]); it opens and fades in when it
+/// is routed there.
+///
+/// # Panics
+///
+/// When `channels` or a rate is zero.
+///
+/// [`InputDesk::replace`]: crate::doorway::InputDesk::replace
+#[must_use]
+pub fn reconnect(config: InputConfig, handle: &InputHandle) -> (Capture, MixerInput) {
+    let (capture, mut input) = ring(config, handle);
+    input.playing = false;
+    input.open.store(false, Ordering::Release);
+    (capture, input)
+}
+
+/// One ring with both of its ends, on the controls of `handle`.
+fn ring(config: InputConfig, handle: &InputHandle) -> (Capture, MixerInput) {
     assert!(config.channels > 0, "an input needs at least one channel");
     assert!(
         config.input_rate > 0 && config.output_rate > 0,
@@ -363,13 +394,7 @@ pub fn connect_with(
     let scratch = vec![0.0; resampler.input_frames_max() * config.channels];
     let chunk_out = vec![0.0; MAX_CHUNK * config.channels];
     let open = Arc::new(AtomicBool::new(true));
-    let handle = InputHandle {
-        controls,
-        stats: Arc::new(InputStats::default()),
-        routed: Arc::new(AtomicBool::new(true)),
-        send: Arc::new(Glide::new(1.0)),
-        send_pre: Arc::new(AtomicBool::new(false)),
-    };
+    let (fader, send) = (handle.controls.gain.load(), handle.send.load());
     let capture = Capture {
         producer,
         channels: config.channels,
@@ -392,11 +417,11 @@ pub fn connect_with(
         routed: Arc::clone(&handle.routed),
         send: Arc::clone(&handle.send),
         send_pre: Arc::clone(&handle.send_pre),
-        seen_fader: handle.controls.gain.load(),
-        seen_send: handle.send.load(),
+        seen_fader: fader,
+        seen_send: send,
         seen_pre: false,
         listening: false,
-        aim: handle.controls.gain.load(),
+        aim: Aim::new(fader.value() * send.value(), fader.ms()),
         playing: true,
         gain: Follower::new(config.output_rate),
         pan: Follower::new(config.output_rate),
@@ -405,7 +430,7 @@ pub fn connect_with(
             as usize,
         onset: 0,
     };
-    (capture, input, handle)
+    (capture, input)
 }
 
 /// The resampler of one ring: band-limited (sinc) so that rates far apart convert cleanly,
@@ -523,6 +548,11 @@ impl MixerInput {
         self
     }
 
+    /// Whether the ring plays what its device delivered: its new one waits for the end of it.
+    pub(crate) fn sounds(&self) -> bool {
+        self.playing && self.drift.level().is_some()
+    }
+
     /// Follows the matrix button: closes the ring when it was switched off and has faded out,
     /// empties, primes and opens it when it was switched on. Returns whether it is routed, or
     /// `None` when it does not play.
@@ -588,7 +618,7 @@ impl MixerInput {
             if self.next_chunk(n) {
                 if let Some(tracks) = tracks.as_mut().filter(|_| routed) {
                     let muted = self.controls.muted.load(Ordering::Acquire);
-                    tracks.take(index, done, &self.resampled[..n * ch], muted);
+                    tracks.take(index, done, (&self.resampled[..n * ch], ch), muted);
                 }
                 // Gate and compressor ran in the input's stage, before the ring; the automix
                 // share glides over the block.
@@ -818,6 +848,8 @@ pub struct Mixer {
     tape: Option<crate::tape::TapeTap>,
     /// Where the inputs go to be recorded apart, off this thread.
     tracks: Option<crate::tracks::TracksDoor>,
+    /// Where new rings for the inputs come in while the bus plays.
+    door: Option<crate::doorway::InputDoor>,
     /// The last factor of the chain: 1 while the route plays, down to 0 when it leaves.
     end: Ramp,
     /// What `end` aims at: [`BusControls::leaving`] as the latest callback saw it.
@@ -853,6 +885,7 @@ impl Mixer {
             loudness: None,
             tape: None,
             tracks: None,
+            door: None,
             end: Ramp::new(rate, 1.0),
             leaving: false,
         };
@@ -875,6 +908,7 @@ impl Mixer {
     /// ones, lets them prime again and opens them: an output can take seconds to call back on a
     /// busy machine, and what piles up until then could only be thrown away with a jump.
     pub fn resume(&mut self, out_channels: usize) {
+        self.take_new_inputs();
         self.out_channels = out_channels;
         self.gain.start_over();
         self.eq.start_over();
@@ -898,6 +932,9 @@ impl Mixer {
     /// full-scale noise.
     pub fn process(&mut self, out: &mut [f32]) {
         out.fill(0.0);
+        if let Some(door) = &mut self.door {
+            door.swap(&mut self.inputs, false);
+        }
         if self.out_channels == 0 {
             return;
         }
@@ -1006,6 +1043,22 @@ impl Mixer {
     /// records.
     pub fn set_tape(&mut self, tap: crate::tape::TapeTap) {
         self.tape = Some(tap);
+    }
+
+    /// Lets the inputs of the bus be made anew while it plays, from the desk this returns
+    /// ([`crate::doorway`]).
+    pub fn open_door(&mut self) -> crate::doorway::InputDesk {
+        let (door, desk) = crate::doorway::doorway(self.inputs.len());
+        self.door = Some(door);
+        desk
+    }
+
+    /// Takes the inputs that were made anew into a mixer that has no device just now; while it
+    /// plays, every callback does that itself.
+    pub fn take_new_inputs(&mut self) {
+        if let Some(door) = &mut self.door {
+            door.swap(&mut self.inputs, true);
+        }
     }
 
     /// Lets every input of the bus be recorded apart ([`crate::tracks`]), started from the desk

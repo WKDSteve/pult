@@ -517,14 +517,25 @@ try {
   await page.unroute("**/api/pult/stream");
   await stub({
     ...bare,
+    rate_questions: [
+      { target: "input/2", label: "[2] Mic", was: { rate: 48000, channels: 2 }, now: { rate: 44100, channels: 2 } },
+      { target: "bus/A4", label: "A4 Desk", was: { rate: 48000, channels: 2 }, now: { rate: 96000, channels: 2 },
+        declined: true },
+      { target: "bus/A5", label: "A5 Head", was: { rate: 48000, channels: 2 }, now: { rate: 44100, channels: 2 } },
+    ],
     inputs: [{ number: 1, name: longName, label: null, present: true, buses: [longName], peak_db: null,
-      gain_db: 0, muted: false }],
+      gain_db: 0, muted: false },
+    { number: 2, name: "Mic", label: null, present: false, buses: ["A1"], peak_db: null, gain_db: 0, muted: false }],
     buses: [{ name: "A1", label: longName, device: longName, backup_for: longName, present: true, peak_db: null,
       gain_db: 0, muted: false, eq_on: false, limit_on: false },
     { name: "A2", label: null, device: "Realtek", backup_for: "Focusrite", present: true, peak_db: null, gain_db: 0,
       muted: false, muted_by: ["Band"], eq_on: false, limit_on: false },
     { name: "A3", label: null, device: "Own", present: true, peak_db: null, gain_db: 0, muted: false, eq_on: false,
-      limit_on: false }],
+      limit_on: false },
+    { name: "A4", label: null, device: "Desk", present: false, peak_db: null, gain_db: 0, muted: false, eq_on: false,
+      limit_on: false },
+    { name: "A5", label: null, device: "Realtek", backup_for: "Head", present: true, peak_db: null, gain_db: 0,
+      muted: false, eq_on: false, limit_on: false }],
   });
   await page.locator("#inputs .strip").first().waitFor();
   check("a pult without VCAs shows no section for them", await page.locator("#vcas-section").isHidden());
@@ -536,6 +547,11 @@ try {
     details[1] === "Muted by VCA Band (backup for Focusrite)" &&
     (await page.locator("#buses .strip").nth(1).locator('[title="Muted by VCA Band"]').count()) === 1, details[1]);
   check("a bus on its own device says nothing of a backup", details[2] === "Own", details[2]);
+  check("a device in another format that got a no says so", details[3] === "Desk (stays away at 96000 Hz)", details[3]);
+  check("a bus on its backup says that its own one waits",
+    details[4] === "Realtek (backup for Head, which waits at 44100 Hz)", details[4]);
+  const mic = await page.locator("#inputs .strip .detail").nth(1).textContent();
+  check("and one that waits for an answer, which only the PC gives", mic === "to A1 (waits at 44100 Hz)", mic);
   check("long names of a device and a bus wrap", await page.evaluate(
     () => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
   await page.unroute("**/api/pult/stream");

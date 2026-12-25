@@ -1,11 +1,15 @@
 //! The options of the window: whether pult starts when the user signs in on the system, and
-//! whether it then comes up in the background or with the window open.
+//! whether it then comes up in the background or with the window open. While a route plays, also
+//! what happens with a device that comes back at another rate.
 //!
 //! The dialog only says what the user chose. Making it so belongs to the program (`main`), which
 //! tells the system first and keeps it in the settings; the dialog shows what holds afterwards.
 
 use eframe::egui::{Align, Button, Id, Layout, Modal, RichText, Ui, vec2};
 
+use pult_core::view::{Action, MixerView};
+
+use crate::newrate;
 use crate::settings::{AutoStart, StartMode};
 use crate::theme::Theme;
 use crate::tray::START_LABEL;
@@ -14,10 +18,12 @@ use crate::tray::START_LABEL;
 pub const BACKGROUND_LABEL: &str = "Start in the background";
 
 /// What the user did in the dialog during one frame.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Answer {
     /// A new choice for the start on signing in.
     pub choice: Option<AutoStart>,
+    /// What to change on the route.
+    pub action: Option<Action>,
     /// The dialog is done: "Close", Escape or a click beside it.
     pub close: bool,
 }
@@ -34,9 +40,14 @@ pub fn explain(start: AutoStart) -> &'static str {
     }
 }
 
-/// Draws the dialog over the window, with what holds now (`start`) and why the last choice did
-/// not take (`problem`).
-pub fn show(ui: &mut Ui, start: AutoStart, problem: Option<&str>) -> Answer {
+/// Draws the dialog over the window, with what holds now (`start`), why the last choice did not
+/// take (`problem`), and the settings of the route in `view`, if there is one.
+pub fn show(
+    ui: &mut Ui,
+    start: AutoStart,
+    problem: Option<&str>,
+    view: Option<&MixerView>,
+) -> Answer {
     let theme = Theme::current();
     let p = &theme.palette;
     let mut answer = Answer::default();
@@ -67,6 +78,10 @@ pub fn show(ui: &mut Ui, start: AutoStart, problem: Option<&str>) -> Answer {
         if let Some(problem) = problem {
             ui.label(RichText::new(problem).size(12.5).color(p.mute));
         }
+        if let Some(view) = view {
+            ui.separator();
+            answer.action = route_settings(ui, view);
+        }
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let close =
@@ -80,6 +95,21 @@ pub fn show(ui: &mut Ui, start: AutoStart, problem: Option<&str>) -> Answer {
         answer.close = true;
     }
     answer
+}
+
+/// The settings of the route itself, and the devices that got a no, which can still be taken.
+fn route_settings(ui: &mut Ui, view: &MixerView) -> Option<Action> {
+    let mut action = newrate::setting(ui, view.on_new_rate).map(Action::OnNewRate);
+    for asked in view.rate_questions.iter().filter(|asked| asked.declined) {
+        if ui.button(newrate::retake_label(asked)).clicked() {
+            action = Some(Action::TakeRate {
+                target: asked.target,
+                rate: Some(asked.now.rate),
+                accept: true,
+            });
+        }
+    }
+    action
 }
 
 #[cfg(test)]

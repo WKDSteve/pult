@@ -23,6 +23,7 @@ pub mod busmix;
 pub mod clicks;
 pub mod control;
 pub mod deess;
+pub mod doorway;
 pub mod drift;
 pub mod dropouts;
 pub mod duck;
@@ -34,6 +35,7 @@ pub mod loudness;
 pub mod midi;
 pub mod mixer;
 pub mod multiband;
+pub mod newrate;
 pub mod own_values;
 pub mod protocol;
 pub mod ramp;
@@ -54,6 +56,7 @@ pub mod wav;
 
 pub use automix::{AutomixGroup, AutomixMember, PowerFollower};
 pub use clicks::{Click, Clicks};
+pub use doorway::InputDesk;
 pub use drift::{DriftControl, Event, Plan};
 pub use dropouts::Dropouts;
 pub use dynamics::{
@@ -65,8 +68,9 @@ pub use limiter::{LimitChange, Limiter, LimiterControls};
 pub use loudness::{LoudnessMeter, LoudnessStats, LoudnessTap, loudness};
 pub use mixer::{
     BusControls, BusHandle, BusStats, Capture, InputConfig, InputControls, InputHandle, InputStats,
-    Mixer, MixerInput, connect, connect_with,
+    Mixer, MixerInput, connect, connect_with, reconnect,
 };
+pub use newrate::{Format, OnNewRate, RateQuestion};
 pub use ramp::{Follower, Glide, MAX_RAMP_MS, MIN_RAMP_MS, Ramp};
 pub use rate::RateControl;
 pub use remix::{remix_add, remix_add_ramped};

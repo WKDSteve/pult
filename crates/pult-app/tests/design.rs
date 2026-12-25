@@ -246,6 +246,8 @@ fn showcase(t: f64) -> MixerView {
         midi: None,
         talk: false,
         pfl: false,
+        on_new_rate: pult_core::OnNewRate::Rebuild,
+        rate_questions: Vec::new(),
     }
 }
 
@@ -597,11 +599,43 @@ fn options_dialog() {
                         on: true,
                         mode: pult_app::settings::StartMode::Window,
                     };
-                    let _ = pult_app::options::show(ui, start, None);
+                    let view = showcase(START);
+                    let _ = pult_app::options::show(ui, start, None, Some(&view));
                 });
         });
     harness.run_steps(4);
     harness.snapshot("options_dialog");
+}
+
+#[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "the pictures are of Windows: its fonts, its renderer"
+)]
+fn new_rate_dialog() {
+    let _turn = one_render_at_a_time();
+    let format = |rate| pult_core::Format { rate, channels: 2 };
+    let asked = pult_core::RateQuestion {
+        target: pult_core::control::Target::Bus(0),
+        label: "A1 Speakers (Scarlett 2i2)".to_owned(),
+        was: format(48_000),
+        now: format(44_100),
+        declined: false,
+    };
+    let mut harness = Harness::builder()
+        .with_size(vec2(1280.0, 760.0))
+        .with_pixels_per_point(1.5)
+        .build_ui(move |ui| {
+            Theme::current().apply(ui.ctx());
+            let base = Theme::current().palette.base;
+            eframe::egui::CentralPanel::default()
+                .frame(eframe::egui::Frame::new().fill(base))
+                .show(ui, |ui| {
+                    let _ = pult_app::newrate::ask(ui, &asked);
+                });
+        });
+    harness.run_steps(4);
+    harness.snapshot("new_rate_dialog");
 }
 
 #[test]

@@ -90,6 +90,19 @@ impl EngineDesk {
         self.running.apply(&Command::Safe(target, on))
     }
 
+    /// What to do with a device in another format, in general or with one that asks.
+    fn new_rate(&mut self, action: &Action) -> Reply {
+        match *action {
+            Action::OnNewRate(on) => Ok(self.running.set_on_new_rate(on)),
+            Action::TakeRate {
+                target,
+                rate,
+                accept,
+            } => self.running.take_rate(target, rate, accept),
+            _ => Err("not for the rate of a device".to_owned()),
+        }
+    }
+
     /// The change of the VCA at `index`; a command names it.
     fn vca(&mut self, index: usize, change: VcaChange) -> Reply {
         let Some(vca) = self.running.spec.vcas.get(index) else {
@@ -176,6 +189,7 @@ impl EngineDesk {
             }
             Action::Talk { on } => Ok(self.running.talk(on)),
             Action::Pfl { on } => Ok(self.running.pfl(on)),
+            Action::OnNewRate(_) | Action::TakeRate { .. } => self.new_rate(&action),
             Action::BusComp { bus, amount } => self.running.bus_comp(bus, Some(amount), None, None),
             Action::BusCompMix { bus, percent } => {
                 self.running.bus_comp(bus, None, Some(percent), None)
@@ -370,7 +384,8 @@ fn kind_of(change: &Change) -> EventKind {
     match change {
         Change::Lost { .. } => EventKind::Lost,
         // The bus is heard again, on whichever device.
-        Change::Back { .. } | Change::Backup { .. } => EventKind::Back,
+        Change::Back { .. } | Change::Backup { .. } | Change::NewRate { .. } => EventKind::Back,
+        Change::Asks(_) => EventKind::Asks,
         Change::Refused { .. } | Change::NoBackup { .. } => EventKind::Refused,
         Change::Slow { .. } => EventKind::Slow,
         Change::Recording { .. } => EventKind::Recording,
@@ -474,6 +489,8 @@ impl Desk for EngineDesk {
             midi: None,
             talk: running.is_talking(),
             pfl: running.is_pfl(),
+            on_new_rate: running.on_new_rate(),
+            rate_questions: running.rate_questions(),
             vcas: running.spec.vcas.iter().map(vca_view).collect(),
         }
     }

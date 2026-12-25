@@ -791,6 +791,13 @@ function show(state) {
     ...state.inputs.map((input) => [input.number, input.label ?? input.name]),
     ...state.buses.map((bus) => [bus.name, bus.label ?? bus.name]),
   ]);
+  // A device in another format waits for an answer at the PC; this page only says so.
+  const waits = new Map(
+    (state.rate_questions ?? []).map((asked) => [
+      asked.target,
+      `${asked.declined ? "stays away" : "waits"} at ${asked.now.rate} Hz`,
+    ]),
+  );
   const spill = showVcas(state.vcas ?? [], named); // A pult older than VCAs says nothing of them.
   showStrips(
     element("inputs"),
@@ -805,7 +812,7 @@ function show(state) {
         title: input.label ?? input.name,
         detail:
           `${input.label === null ? "" : `${input.name} `}` +
-          `to ${input.buses.join(", ")}${input.present ? "" : " (gone)"}`,
+          `to ${input.buses.join(", ")}${input.present ? "" : ` (${waits.get(`input/${input.number}`) ?? "gone"})`}`,
       },
     })),
   );
@@ -820,7 +827,12 @@ function show(state) {
       state: {
         ...bus,
         title: bus.label ?? bus.name,
-        detail: `${bus.device}${bus.present ? "" : " (gone)"}`,
+        // On its backup the bus plays, and it is its own device that waits.
+        backup_for:
+          bus.backup_for && waits.has(`bus/${bus.name}`)
+            ? `${bus.backup_for}, which ${waits.get(`bus/${bus.name}`)}`
+            : bus.backup_for,
+        detail: `${bus.device}${bus.present ? "" : ` (${waits.get(`bus/${bus.name}`) ?? "gone"})`}`,
       },
     })),
   );

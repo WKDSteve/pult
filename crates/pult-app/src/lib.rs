@@ -13,6 +13,7 @@ pub mod equalizer;
 pub mod layout;
 pub mod log;
 pub mod matrix;
+pub mod newrate;
 pub mod options;
 pub mod settings;
 pub mod start;

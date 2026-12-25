@@ -9,11 +9,14 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, HarnessBuilder};
 use pult_app::console::{self, ConsoleState, Tab};
 use pult_app::log::Source;
+use pult_app::newrate;
 use pult_app::options::{self, BACKGROUND_LABEL};
 use pult_app::settings::{AutoStart, StartMode};
 use pult_app::start::{self, Choice};
 use pult_app::theme::Theme;
 use pult_app::tray::{self, Answer, START_LABEL};
+use pult_core::control::Target;
+use pult_core::newrate::{OnNewRate, RateQuestion};
 use pult_core::view::{Action, BandKind, Desk, FakeDesk, MixMode, MixerView};
 
 /// `FakeDesk`'s third input: -3 dB, on bus A2 only.
@@ -1024,7 +1027,7 @@ fn options_harness(start: AutoStart, problem: Option<&str>) -> Harness<'static, 
         .build_ui_state(
             |ui, state: &mut Options| {
                 Theme::current().apply(ui.ctx());
-                let answer = options::show(ui, state.start, state.problem.as_deref());
+                let answer = options::show(ui, state.start, state.problem.as_deref(), None);
                 if let Some(choice) = answer.choice {
                     state.start = choice;
                 }
@@ -1185,9 +1188,12 @@ fn the_options_open_over_the_console_and_every_name_is_unique() {
                     window.open = true;
                 }
                 if window.open {
-                    let answer = options::show(ui, window.start, None);
+                    let answer = options::show(ui, window.start, None, Some(&view));
                     if let Some(choice) = answer.choice {
                         window.start = choice;
+                    }
+                    if let Some(action) = answer.action {
+                        window.desk.act(action).expect("the demo takes it");
                     }
                     window.open = !answer.close;
                 }
@@ -1213,10 +1219,98 @@ fn the_options_open_over_the_console_and_every_name_is_unique() {
     harness.run_steps(2);
     assert!(harness.state().start.on);
     assert!(harness.state().open, "a choice leaves them up");
+    // The setting of the route, in the same dialog.
+    assert_eq!(
+        harness.state_mut().desk.view().on_new_rate,
+        OnNewRate::Rebuild
+    );
+    harness.get_by_label(newrate::label(OnNewRate::Ask)).click();
+    harness.run_steps(2);
+    assert_eq!(harness.state_mut().desk.view().on_new_rate, OnNewRate::Ask);
+
     harness.get_by_label("Close").click();
     harness.run_steps(2);
     assert!(!harness.state().open);
     assert!(harness.state().start.on, "closing keeps the choice");
+}
+
+fn asked(declined: bool) -> RateQuestion {
+    let format = |rate| pult_core::Format { rate, channels: 2 };
+    RateQuestion {
+        target: Target::Bus(0),
+        label: "A1 Focusrite".to_owned(),
+        was: format(48_000),
+        now: format(44_100),
+        declined,
+    }
+}
+
+/// What answering the question does: `act` clicks or types.
+fn answer_of(act: impl FnOnce(&mut Harness<'static, Option<bool>>)) -> Option<bool> {
+    let mut harness = HarnessBuilder::default()
+        .with_size(vec2(800.0, 500.0))
+        .build_ui_state(
+            |ui, answer: &mut Option<bool>| {
+                Theme::current().apply(ui.ctx());
+                if answer.is_none() {
+                    *answer = newrate::ask(ui, &asked(false));
+                }
+            },
+            None,
+        );
+    harness.run_steps(2);
+    assert!(
+        harness
+            .query_by_label_contains("44100 Hz instead of 48000 Hz")
+            .is_some()
+    );
+    act(&mut harness);
+    harness.run_steps(2);
+    *harness.state()
+}
+
+#[test]
+fn a_device_at_another_rate_is_asked_about_until_someone_answers() {
+    assert_eq!(answer_of(|_| {}), None);
+    let yes = newrate::accept_label(&asked(false));
+    assert_eq!(answer_of(|h| h.get_by_label(&yes).click()), Some(true));
+    assert_eq!(
+        answer_of(|h| h.get_by_label(newrate::DECLINE_LABEL).click()),
+        Some(false)
+    );
+    // Away from the dialog is no yes.
+    assert_eq!(answer_of(|h| h.key_press(Key::Escape)), Some(false));
+}
+
+#[test]
+fn a_device_that_got_a_no_can_be_taken_in_the_options() {
+    let mut view = FakeDesk::new().view();
+    view.rate_questions = vec![asked(true)];
+    let mut harness = HarnessBuilder::default()
+        .with_size(vec2(800.0, 600.0))
+        .build_ui_state(
+            move |ui, action: &mut Option<Action>| {
+                Theme::current().apply(ui.ctx());
+                let answer = options::show(ui, OFF, None, Some(&view));
+                if answer.action.is_some() {
+                    *action = answer.action;
+                }
+            },
+            None,
+        );
+    harness.run_steps(2);
+    harness
+        .get_by_label(&newrate::retake_label(&asked(true)))
+        .click();
+    harness.run_steps(2);
+    assert_eq!(
+        *harness.state(),
+        Some(Action::TakeRate {
+            target: Target::Bus(0),
+            rate: Some(44_100),
+            accept: true
+        })
+    );
 }
 
 /// Where the header's left side ends and its right side begins, in a window this wide. The left
