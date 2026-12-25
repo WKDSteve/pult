@@ -244,7 +244,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 [[package]]
 name = "appkit-check-start"
 version = "0.0.0"
-source = "git+https://github.com/WKDSteve/appkit?tag=v0.120.0#3e38f69ce0ade725be9b2436e14a7ecfb5cd0b37"
+source = "git+https://github.com/WKDSteve/appkit?tag=v0.122.0#ec89f4d9c8a5ad348e35ce2e93edc2bec93a8fc1"
 dependencies = [
  "serde",
  "serde_json",
@@ -254,7 +254,7 @@ dependencies = [
 [[package]]
 name = "appkit-core"
 version = "0.0.0"
-source = "git+https://github.com/WKDSteve/appkit?tag=v0.120.0#3e38f69ce0ade725be9b2436e14a7ecfb5cd0b37"
+source = "git+https://github.com/WKDSteve/appkit?tag=v0.122.0#ec89f4d9c8a5ad348e35ce2e93edc2bec93a8fc1"
 dependencies = [
  "appkit-check-start",
  "getrandom 0.4.3",
@@ -268,7 +268,7 @@ dependencies = [
 [[package]]
 name = "appkit-hub"
 version = "0.0.0"
-source = "git+https://github.com/WKDSteve/appkit?tag=v0.120.0#3e38f69ce0ade725be9b2436e14a7ecfb5cd0b37"
+source = "git+https://github.com/WKDSteve/appkit?tag=v0.122.0#ec89f4d9c8a5ad348e35ce2e93edc2bec93a8fc1"
 dependencies = [
  "aes-gcm",
  "appkit-core",
@@ -291,12 +291,12 @@ dependencies = [
 [[package]]
 name = "appkit-install"
 version = "0.0.0"
-source = "git+https://github.com/WKDSteve/appkit?tag=v0.120.0#3e38f69ce0ade725be9b2436e14a7ecfb5cd0b37"
+source = "git+https://github.com/WKDSteve/appkit?tag=v0.122.0#ec89f4d9c8a5ad348e35ce2e93edc2bec93a8fc1"
 
 [[package]]
 name = "appkit-scratch"
 version = "0.0.0"
-source = "git+https://github.com/WKDSteve/appkit?tag=v0.120.0#3e38f69ce0ade725be9b2436e14a7ecfb5cd0b37"
+source = "git+https://github.com/WKDSteve/appkit?tag=v0.122.0#ec89f4d9c8a5ad348e35ce2e93edc2bec93a8fc1"
 dependencies = [
  "tempfile",
 ]
@@ -304,7 +304,7 @@ dependencies = [
 [[package]]
 name = "appkit-testkit"
 version = "0.0.0"
-source = "git+https://github.com/WKDSteve/appkit?tag=v0.120.0#3e38f69ce0ade725be9b2436e14a7ecfb5cd0b37"
+source = "git+https://github.com/WKDSteve/appkit?tag=v0.122.0#ec89f4d9c8a5ad348e35ce2e93edc2bec93a8fc1"
 dependencies = [
  "appkit-core",
  "appkit-hub",
@@ -320,7 +320,7 @@ dependencies = [
 [[package]]
 name = "appkit-uninstall"
 version = "0.0.0"
-source = "git+https://github.com/WKDSteve/appkit?tag=v0.120.0#3e38f69ce0ade725be9b2436e14a7ecfb5cd0b37"
+source = "git+https://github.com/WKDSteve/appkit?tag=v0.122.0#ec89f4d9c8a5ad348e35ce2e93edc2bec93a8fc1"
 
 [[package]]
 name = "arboard"
