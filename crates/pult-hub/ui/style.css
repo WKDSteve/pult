@@ -167,8 +167,16 @@ p {
   display: none;
 }
 
+/* Its rows are rows of the strip. `display: contents` is outside the browser target; without it the block takes a
+   full row of the strip and stacks them there. */
 .extra {
-  display: contents;
+  grid-column: 1 / -1;
+}
+
+@supports (display: contents) {
+  .extra {
+    display: contents;
+  }
 }
 
 @media (pointer: coarse) {
