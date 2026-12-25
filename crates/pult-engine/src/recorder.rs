@@ -1104,7 +1104,7 @@ mod tests {
         // A machine without a music folder says so; one that has it names a full path.
         match system::music_folder() {
             Ok(music) => assert!(music.is_absolute() && music.is_dir(), "{}", music.display()),
-            Err(why) => assert!(!why.is_empty()),
+            Err(why) => assert_ne!(why, ""),
         }
         let now = system::local_time();
         assert!(now.year >= 2026 && (1..=12).contains(&now.month) && (1..=31).contains(&now.day));
