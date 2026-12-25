@@ -205,6 +205,12 @@ fn showcase_buses(t: f64) -> Vec<BusView> {
             dim: j == 1,
             dim_db: 20.0,
             comp_reduction_db: [0.0, 0.0, 2.4][j],
+            // The stream bus is recorded.
+            recording: (j == 2).then(|| pult_core::view::RecordingView {
+                seconds: 754.0,
+                missing_s: 0.0,
+                file: "B1 2026-12-25 14-30-05.wav".to_owned(),
+            }),
             multiband: showcase_multiband(j),
             multiband_reduction_db: [[0.0; 3], [0.0; 3], [3.1, 0.0, 0.6]][j],
             // The stream bus at the loudness of a streaming platform.

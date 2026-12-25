@@ -426,6 +426,15 @@ try {
   await saysMono(false);
   check("the mono button switches there and back", true);
 
+  // A recording is shown and can be ended here; nothing on the page starts one.
+  const stopRecording = page.getByRole("button", { name: "Stop recording A2" });
+  check("a recording is shown", (await page.locator("#buses .recording:visible").allTextContents())
+    .join("|").startsWith("Recording 0"));
+  check("a bus that is not recorded offers nothing", (await page.getByRole("button", { name: "recording" }).count()) === 1);
+  await stopRecording.click();
+  await stopRecording.waitFor({ state: "hidden" });
+  check("the recording ends from here", true);
+
   // The switch of an equalizer comes back through the state too.
   const eq = page.getByRole("button", { name: "EQ of A1" });
   check("the equalizer starts on", (await eq.getAttribute("aria-pressed")) === "true");
@@ -585,10 +594,12 @@ try {
       body: `event: state\ndata: ${JSON.stringify({ ...numbered, scenes: ["Abend"],
         inputs: [{ ...numbered.inputs[0], gate: 0, comp: 0 }],
         buses: [{ name: "A1", label: null, device: "d", present: true, peak_db: null, gain_db: 0, muted: false,
-          eq_on: false, limit_on: false }] })}\n\n`,
+          eq_on: false, limit_on: false, recording: { seconds: 5, file: "A1.wav" } }] })}\n\n`,
     }));
   await fingers.goto(`${origin}/`);
   await fingers.locator("#buses .strip").first().waitFor();
+  check("a phone shows a recording without opening the strip",
+    await fingers.getByRole("button", { name: "Stop recording A1" }).isVisible());
   check("a touch screen is asked as one", await fingers.evaluate(() => matchMedia("(pointer: coarse)").matches));
   check("there a strip shows its fader and its mute", await fingers.evaluate(() =>
     [...document.querySelectorAll(".extra")].every((node) => getComputedStyle(node).display === "none")));

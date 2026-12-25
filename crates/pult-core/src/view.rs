@@ -282,6 +282,8 @@ pub struct BusView {
     pub eq_now_db: [f32; EQ_BANDS],
     /// What it does with its two sides.
     pub mix: MixMode,
+    /// The recording of what it plays, while there is one.
+    pub recording: Option<RecordingView>,
     /// Its limiter; switched off, it keeps its settings.
     pub limit: LimitSettings,
     /// A monitor bus: solo acts on it (and, while the route has one, only on such buses).
@@ -362,6 +364,38 @@ impl BusView {
     }
 }
 
+/// The recording of a bus.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordingView {
+    /// Its length so far in seconds.
+    pub seconds: f64,
+    /// Seconds that were missing and are silence in it.
+    pub missing_s: f64,
+    /// The name of the file that is written, without its folder.
+    pub file: String,
+}
+
+impl RecordingView {
+    /// Its length as `0:12` or `1:02:03`.
+    #[must_use]
+    pub fn length(&self) -> String {
+        recorded(self.seconds)
+    }
+}
+
+/// The length of a recording as `0:12` or `1:02:03`.
+#[must_use]
+pub fn recorded(seconds: f64) -> String {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // Saturates.
+    let all = seconds as u64;
+    let (hours, minutes, seconds) = (all / 3600, all / 60 % 60, all % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
 /// What kind of thing happened to a device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventKind {
@@ -373,6 +407,8 @@ pub enum EventKind {
     Refused,
     /// It plays, but Windows refused it realtime priority.
     Slow,
+    /// The recording of a bus ended by itself.
+    Recording,
 }
 
 /// Something that happened to a device, as one line.
@@ -466,6 +502,13 @@ pub enum Action {
         /// Bus index.
         bus: usize,
         /// On.
+        on: bool,
+    },
+    /// Starts to record what a bus plays, or ends that.
+    BusRecord {
+        /// Bus index.
+        bus: usize,
+        /// Record or not.
         on: bool,
     },
     /// Sets what a bus does with its two sides.
@@ -907,6 +950,7 @@ impl FakeDesk {
             eq: Band::all_flat(),
             eq_now_db: [0.0; EQ_BANDS],
             mix: MixMode::Stereo,
+            recording: None,
             limit: LimitSettings::default(),
             monitor: false,
             minus: None,
@@ -1362,6 +1406,18 @@ impl FakeDesk {
         Ok(vec![format!("[{}] {}", input + 1, change.said())])
     }
 
+    /// Pretends to record a bus: nothing is written.
+    fn set_recording(&mut self, bus: usize, on: bool) -> Reply {
+        let bus = self.bus_mut(bus)?;
+        bus.recording = on.then(|| RecordingView {
+            seconds: 0.0,
+            missing_s: 0.0,
+            file: format!("{} demo.wav", bus.name),
+        });
+        let state = if on { "records" } else { "records no more" };
+        Ok(vec![format!("{} {state}", bus.name)])
+    }
+
     /// Switches a bus's equalizer.
     fn set_eq(&mut self, bus: usize, on: bool) -> Reply {
         let bus = self.bus_mut(bus)?;
@@ -1574,6 +1630,7 @@ impl Desk for FakeDesk {
                 )])
             }
             Action::BusEq { bus, on } => self.set_eq(bus, on),
+            Action::BusRecord { bus, on } => self.set_recording(bus, on),
             Action::BusMix { bus, mode } => {
                 let bus = self.bus_mut(bus)?;
                 bus.mix = mode;

@@ -510,6 +510,7 @@ fn parse_run(mut args: impl Iterator<Item = String>) -> Result<RunSpec, UsageErr
             scenes: Vec::new(),
             pfl: false,
             vcas: Vec::new(),
+            record_dir: None,
         }),
         log,
     })
@@ -828,6 +829,7 @@ mod tests {
                     scenes: Vec::new(),
                     pfl: false,
                     vcas: Vec::new(),
+                    record_dir: None,
                 }),
                 log: Some(PathBuf::from("abend.csv")),
             }))

@@ -44,6 +44,8 @@ pub struct InputSnapshot {
 pub struct BusSnapshot {
     /// Linear peak of the bus output since the previous snapshot.
     pub peak: f32,
+    /// Seconds of its recording, while there is one.
+    pub recorded_s: Option<f64>,
     /// Clipped or invalid output samples so far.
     pub clipped: u64,
     /// How far its limiter turned down at most since the previous snapshot, in dB.
@@ -111,7 +113,8 @@ impl Snapshot {
         let buses = running
             .buses
             .iter()
-            .map(|bus| BusSnapshot {
+            .enumerate()
+            .map(|(index, bus)| BusSnapshot {
                 peak: bus.handle.stats.peak.take(),
                 clipped: bus.handle.stats.clipped.get(),
                 limited_db: bus.handle.stats.limited_db.take(),
@@ -119,6 +122,7 @@ impl Snapshot {
                 present: bus.present,
                 muted: bus.handle.controls.muted.load(Ordering::Relaxed),
                 outages: bus.outages,
+                recorded_s: running.recording(index).map(|recording| recording.seconds),
             })
             .collect();
         let mut snap = Self {
@@ -221,6 +225,9 @@ pub fn status_line(snap: &Snapshot, bus_names: &[String]) -> String {
         // While it works: `clipped` stays 0 then, and nothing else would say the bus is too hot.
         if bus.limited_db >= 0.05 {
             let _ = write!(line, " limit -{:.1} dB", bus.limited_db);
+        }
+        if let Some(seconds) = bus.recorded_s {
+            let _ = write!(line, " REC {}", pult_core::view::recorded(seconds));
         }
     }
     let _ = write!(
@@ -441,6 +448,7 @@ mod tests {
                 present: true,
                 muted: false,
                 outages: 0,
+                recorded_s: None,
             }],
             glitches: 1,
             dropouts: 1,
@@ -462,12 +470,13 @@ mod tests {
             present: true,
             muted: false,
             outages: 0,
+            recorded_s: Some(72.9),
         });
         let line = status_line(&two, &names(&["A1", "B1"]));
         assert!(line.starts_with("1:02:03 [1]   -6.0 dB"), "{line}");
         assert!(
             line.contains(
-                "drift -7 ppm resync 0 | A1   -6.0 dB clipped 0 | B1   -inf dB clipped 4 limit -3.2 dB"
+                "drift -7 ppm resync 0 | A1   -6.0 dB clipped 0 | B1   -inf dB clipped 4 limit -3.2 dB REC 1:12 |"
             ),
             "{line}"
         );

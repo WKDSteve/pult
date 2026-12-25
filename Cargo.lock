@@ -3668,6 +3668,7 @@ dependencies = [
  "appkit-core",
  "assert_no_alloc",
  "cpal",
+ "libc",
  "pult-core",
  "rtrb",
  "serde",

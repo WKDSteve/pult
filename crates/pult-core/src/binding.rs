@@ -112,6 +112,8 @@ pub enum BusParam {
     Mix,
     /// Its delay, in milliseconds.
     Delay,
+    /// Whether what it plays is recorded into a file.
+    Record,
     /// Whether scenes leave it alone (recall safe).
     Safe,
     /// Its peak, read only.
@@ -384,6 +386,7 @@ impl Binding {
                     "safe" => BusParam::Safe,
                     "comp" => BusParam::Comp,
                     "mix" => BusParam::Mix,
+                    "rec" => BusParam::Record,
                     "delay" => BusParam::Delay,
                     "meter" => BusParam::Meter,
                     other => return Err(AddressError::NoParam(other.to_owned())),
@@ -479,6 +482,7 @@ impl Binding {
                     BusParam::CompMix => "comp/mix",
                     BusParam::CompHpf => "comp/hpf",
                     BusParam::Mix => "mix",
+                    BusParam::Record => "rec",
                     BusParam::Delay => "delay",
                     BusParam::Safe => "safe",
                     BusParam::Meter => "meter",
@@ -567,6 +571,7 @@ impl Binding {
                     }
                     BusParam::Multiband(param) => Value::Freq(param.read(&bus.multiband)),
                     BusParam::Mix => Value::Mix(bus.mix),
+                    BusParam::Record => Value::Switch(bus.recording.is_some()),
                     BusParam::Delay => Value::Delay(bus.delay_ms),
                     BusParam::Safe => Value::Switch(bus.recall_safe),
                     BusParam::Meter => Value::Peak(bus.peak_db),
@@ -677,6 +682,7 @@ impl Binding {
                 bus,
                 change: param.change(multiband_number(param, value)?),
             },
+            (Self::Bus(bus, BusParam::Record), Value::Switch(on)) => Action::BusRecord { bus, on },
             (Self::Bus(bus, BusParam::Mix), Value::Mix(mode)) => Action::BusMix { bus, mode },
             (Self::Bus(bus, BusParam::Delay), Value::Delay(ms)) => Action::BusDelay { bus, ms },
             (Self::Bus(bus, BusParam::EqBand(band, param)), value) => {
@@ -860,6 +866,7 @@ impl Binding {
             Self::Bus(index, BusParam::CompHpf) => {
                 format!("{} compressor sidechain filter", bus(index))
             }
+            Self::Bus(index, BusParam::Record) => format!("{} recording", bus(index)),
             Self::Bus(index, BusParam::Mix) => format!("{} mix", bus(index)),
             Self::Bus(index, BusParam::Delay) => format!("{} delay", bus(index)),
             Self::Bus(index, BusParam::Multiband(param)) => {
@@ -1014,6 +1021,7 @@ mod tests {
     }
 
     /// Every kind of address, with what it reads and how it writes.
+    #[allow(clippy::too_many_lines)] // One list.
     fn every_kind() -> Vec<(&'static str, Binding)> {
         vec![
             ("vca/Musik/gain", Binding::Vca(0, VcaParam::Gain)),
@@ -1077,6 +1085,7 @@ mod tests {
             ("bus/A1/meter", Binding::Bus(0, BusParam::Meter)),
             ("bus/A1/eq", Binding::Bus(0, BusParam::Eq)),
             ("bus/A1/mix", Binding::Bus(0, BusParam::Mix)),
+            ("bus/A1/rec", Binding::Bus(0, BusParam::Record)),
             (
                 "bus/A2/eq/1/kind",
                 Binding::Bus(1, BusParam::EqBand(0, BandParam::Kind)),

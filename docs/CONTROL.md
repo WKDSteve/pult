@@ -221,6 +221,7 @@ Eine Operation als JSON-Objekt, `Content-Type: application/json`. Unbekannte Fel
 | `bus/<name>/comp/mix` | Zahl, 0 (trocken) bis 100 (ganz komprimiert) |
 | `bus/<name>/comp/hpf` | Zahl, 20 bis 500 Hz: Hochpass im Steuersignal |
 | `bus/<name>/mix` | `"stereo"`, `"mono"`, `"left"`, `"right"` oder `"swap"`: was der Bus mit seinen zwei Seiten macht; im Zustand `mix`, das bei `stereo` fehlt |
+| `bus/<name>/rec` | nur `false`: beendet die Aufnahme des Busses; gestartet wird sie nur am PC. Im Zustand `recording` mit `seconds` und `file`, das ohne Aufnahme fehlt |
 | `bus/<name>/delay` | Zahl, 0 bis 250 ms: die Verzögerung des Busses |
 | `bus/<name>/mb/low`, `/mb/mid`, `/mb/high` | Zahl, 0 (aus) bis 10: die Bänder des Multiband-Kompressors |
 | `bus/<name>/mb/xlow` | Zahl, 60 bis 1000 Hz: Trennfrequenz zwischen unten und Mitte |

@@ -270,6 +270,14 @@ p {
   justify-self: start;
 }
 
+.strip .recording {
+  display: flex;
+  grid-column: 1 / -1;
+  justify-content: space-between;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+
 .strip .limit {
   grid-column: 2;
   justify-self: start;
