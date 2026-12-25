@@ -468,6 +468,30 @@ mod tests {
     }
 
     #[test]
+    fn a_bus_that_hangs_takes_no_more_changes_and_one_without_a_device_takes_all() {
+        let rates = |round: usize| [44_100, 48_000][round % 2];
+        // Nobody takes the new rings: the first that has no room is refused, and the input stays
+        // what it was, so the next look tries again.
+        let mut running = gone(OnNewRate::Rebuild);
+        let told = (0..10)
+            .map(|round| (round, mic_back(&mut running, format(rates(round), 2))))
+            .find(|(_, told)| !matches!(told, Some(Change::NewRate { .. })));
+        let (round, told) = told.expect("one too many");
+        let told = told.expect("told").to_string();
+        assert!(told.contains("has not taken its last new input"), "{told}");
+        assert_eq!(running.inputs[MIC].sample_rate, rates(round + 1));
+
+        // The mixer of a bus without a stream takes them here, before every change.
+        let mut running = gone(OnNewRate::Rebuild);
+        let mixer = running.slots[BUS].held_mixer().expect("no stream");
+        running.doors = vec![mixer.open_door()];
+        for round in 0..10 {
+            let told = mic_back(&mut running, format(rates(round), 2));
+            assert!(matches!(told, Some(Change::NewRate { .. })), "{told:?}");
+        }
+    }
+
+    #[test]
     fn a_bus_keeps_its_rate_and_opens_its_device_at_it() {
         let open = |running: &mut Running, rate, offered: bool| {
             let looked = Cell::new(false);
