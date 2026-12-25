@@ -135,6 +135,15 @@ impl Zones {
 }
 
 /// What the record button says on hover while nothing is recorded.
+/// What hovering the kind of a program input tells. pult cannot silence the program itself: muting it in Windows silences
+/// what pult takes from it too (measured), so the user gives it an output of its own.
+pub const PROGRAM_HINT: &str = "Windows plays this program too, next to pult\n\
+    heard twice? give it an output you do not hear:\n\
+    1. Windows Settings > System > Sound > Volume mixer\n\
+    2. open the program in the list under Apps\n\
+    3. Output device: one that nothing is connected to\n\
+    do not mute it there: pult would get silence";
+
 const RECORD_HINT: &str =
     "records what the bus plays\nright click: every input into a file of its own";
 
@@ -196,8 +205,16 @@ fn strip_frame(ui: &Ui, rect: Rect, fill: Color32, zones: &Zones) {
     }
 }
 
-/// The owner's `name` over its detail; hovering it tells the `full` name behind a label.
-fn header(ui: &mut Ui, zone: Rect, name: &str, full: &str, detail: &str, missing: bool) {
+/// The owner's `name` over its detail; hovering it tells the `full` name behind a label, hovering the detail the `hint`.
+fn header(
+    ui: &mut Ui,
+    zone: Rect,
+    name: &str,
+    full: &str,
+    detail: &str,
+    missing: bool,
+    hint: Option<&str>,
+) {
     let p = &Theme::current().palette;
     within(ui, zone, Layout::top_down(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
@@ -211,7 +228,10 @@ fn header(ui: &mut Ui, zone: Rect, name: &str, full: &str, detail: &str, missing
         } else {
             (detail, p.text_dim)
         };
-        ui.add(Label::new(RichText::new(text).size(9.5).color(color)).truncate());
+        let shown = ui.add(Label::new(RichText::new(text).size(9.5).color(color)).truncate());
+        if let Some(hint) = hint {
+            shown.on_hover_text(hint);
+        }
     });
 }
 
@@ -427,9 +447,9 @@ impl<'v> Draw<'_, 'v> {
                 let Some(input) = view.inputs.get(index) else {
                     return;
                 };
-                let kind = match input.kind {
-                    SourceKind::Device => "DEV",
-                    SourceKind::Program => "APP",
+                let (kind, hint) = match input.kind {
+                    SourceKind::Device => ("DEV", None),
+                    SourceKind::Program => ("APP", Some(PROGRAM_HINT)),
                 };
                 let rate = format_rate(input.sample_rate);
                 let detail = with_safe(format!("{kind} · {rate}"), input.recall_safe);
@@ -440,6 +460,7 @@ impl<'v> Draw<'_, 'v> {
                     &input.name,
                     &detail,
                     !input.present,
+                    hint,
                 );
             }
             Owner::Bus(index) => {
@@ -453,13 +474,14 @@ impl<'v> Draw<'_, 'v> {
                     &bus.name,
                     &with_safe(format_rate(bus.sample_rate), bus.recall_safe),
                     !bus.present,
+                    None,
                 );
             }
             Owner::Vca(index) => {
                 let Some(vca) = view.vcas.get(index) else {
                     return;
                 };
-                header(ui, rect, &vca.name, &vca.name, "VCA", false);
+                header(ui, rect, &vca.name, &vca.name, "VCA", false, None);
             }
         }
     }

@@ -14,6 +14,7 @@ use pult_app::settings::{AutoStart, StartMode};
 use pult_app::start::{self, Choice};
 use pult_app::theme::Theme;
 use pult_app::tray::{self, Answer, START_LABEL};
+use pult_app::widgets::strip::PROGRAM_HINT;
 use pult_core::view::{Action, BandKind, Desk, FakeDesk, MixMode, MixerView};
 
 /// `FakeDesk`'s third input: -3 dB, on bus A2 only.
@@ -1004,6 +1005,28 @@ fn a_cut_name_shows_in_full_on_hover() {
     harness.get_by_label(device).hover();
     harness.run_steps(30);
     assert_eq!(harness.get_all_by_label(device).count(), 2, "no tooltip");
+}
+
+/// The kind of a program input tells how to stop hearing it twice, a device has nothing to tell.
+#[test]
+fn the_kind_of_a_program_input_tells_how_to_hear_it_once() {
+    for tab in [Tab::Console, Tab::Matrix] {
+        let mut harness = harness();
+        harness.state_mut().state.tab = tab;
+        harness.run_steps(2);
+        assert_eq!(harness.query_all_by_label(PROGRAM_HINT).count(), 0);
+        harness
+            .get_all_by_label_contains("APP · ")
+            .next()
+            .expect("the kind of a program input")
+            .hover();
+        harness.run_steps(30);
+        assert_eq!(
+            harness.query_all_by_label(PROGRAM_HINT).count(),
+            1,
+            "no hint in {tab:?}"
+        );
+    }
 }
 
 /// The options as the window keeps them: what the user chooses holds at once.

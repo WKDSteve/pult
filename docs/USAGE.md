@@ -599,8 +599,17 @@ buses = ["A2"]
 - Spielt das Programm nichts, zeigt pult Stille (`-inf dB`), ohne Aussetzer.
 - Beendet sich das Programm, meldet pult das wie ein abgestecktes Gerät; startet es wieder, wird es aufgenommen.
 - **Doppelt hören vermeiden:** pult nimmt den Ton ab, das Programm spielt ihn aber weiter auf sein eigenes Ausgabegerät.
-  Spielt es ins Kabel und geht `CABLE Output` ebenfalls über pult, kommt es doppelt. Abhilfe: in Windows unter
-  *Einstellungen, System, Sound, Lautstärkemixer* dem Programm ein Ausgabegerät geben, das sonst nicht zu hören ist.
+  Spielt es ins Kabel und geht `CABLE Output` ebenfalls über pult, kommt es doppelt. pult kann das Programm nicht selbst
+  unhörbar machen; gib ihm in Windows ein Ausgabegerät, das du nicht hörst:
+  1. Lass das Programm Ton spielen, dann steht es in der Liste.
+  2. Öffne *Einstellungen > System > Sound > Lautstärkemixer*.
+  3. Klapp unter *Apps* das Programm auf und wähle bei *Ausgabegerät* eines, an dem nichts hängt, etwa ein
+     virtuelles Kabel, das pult nicht als Eingang nutzt.
+  4. Zeigt der Eingang in pult danach keinen Pegel, starte das Programm neu.
+
+  Schalte das Programm im Lautstärkemixer **nicht stumm**: dann bekommt auch pult nur Stille. Zurück geht es am selben
+  Ort mit dem Ausgabegerät *Standard*. Im Fenster steht die Kurzfassung, wenn du mit der Maus auf `APP` unter dem Namen
+  des Eingangs zeigst.
 
 ## 7. Während des Laufs regeln
 
