@@ -98,6 +98,15 @@ pub enum InputSource {
     Program,
 }
 
+/// The values a gate and a compressor work with.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DynamicsState {
+    /// Of the gate.
+    pub gate: crate::GateParams,
+    /// Of the compressor.
+    pub comp: crate::CompressorParams,
+}
+
 /// One input.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[allow(clippy::struct_excessive_bools)] // Switches and states of a channel strip, each on its own.
@@ -173,6 +182,10 @@ pub struct InputState {
     /// older than them.
     #[serde(default)]
     pub own: crate::own_values::OwnDynamics,
+    /// The values its gate and compressor work with, own or from the knob, and for one that is off
+    /// those it would start with; missing from a run older than them.
+    #[serde(default)]
+    pub dynamics: Option<DynamicsState>,
     /// Whether its limiter is on.
     #[serde(default)]
     pub limit_on: bool,
@@ -494,6 +507,10 @@ impl InputState {
             gate: input.gate,
             comp: input.comp,
             own: input.own,
+            dynamics: Some(DynamicsState {
+                gate: input.own.gate_at(input.gate),
+                comp: input.own.comp_at(input.comp),
+            }),
             automix: input.automix,
             automix_weight_db: input.automix_weight_db,
             automix_gain_db: input.automix_gain_db,

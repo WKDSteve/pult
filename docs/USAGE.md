@@ -246,7 +246,10 @@ pult run --profile meinprofil.toml --log abend.csv
   `off`) ersetzt sie alle und meldet das (`replaces its own values`). Im Profil heißen sie `gate_threshold_db`,
   `gate_range_db`, `gate_attack_ms`, `gate_hold_ms`, `gate_release_ms`, `comp_threshold_db`, `comp_ratio`,
   `comp_attack_ms`, `comp_release_ms` und `comp_makeup_db`; was dort fehlt, kommt vom Regler, `save` schreibt alle. Eine
-  Änderung im laufenden Ton gleitet, damit sie nicht knackt.
+  Änderung im laufenden Ton gleitet, damit sie nicht knackt. Im Fenster klappt sie in der Ansicht **EQ** der Schalter
+  **DYN** in der Zeile des Eingangs auf, auf der Fernbedienungsseite **Single values** in seinem Zug; an GATE und COMP
+  steht dann `own` statt der Zahl. Steht der Regler schon auf 0, nehmen sie im Fenster ein Doppelklick auf ihn und auf
+  der Seite **Back to the knobs** zurück.
 - **Automixer:** Eingänge mit `automix = true` im Profil teilen sich eine Verstärkung, wie beim Automixer von Dan
   Dugan: Jedes dieser Mikrofone bekommt den Anteil an der gesamten Leistung, der seiner ist. Wer spricht, ist offen (um
   0 dB), die anderen sind weit unten; sprechen zwei, liegt jeder um -3 dB; ist es still, teilen sich alle gleich, und der

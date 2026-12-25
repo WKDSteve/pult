@@ -374,35 +374,121 @@ function makeFader(slider, send) {
   return { node, held };
 }
 
-// A small slider for the one knob of a gate or a compressor, 0 (off) to 10. Its `update` leaves it
-// alone while it is in the hand.
-function makeKnob(address, word, what) {
+// The one knob of a gate or a compressor, 0 (off) to 10.
+const KNOB = { min: 0, max: 10, step: 0.5, says: (amount) => (amount > 0 ? tenths.format(amount) : "off") };
+
+const decibelScale = (min, max) => ({ min, max, step: 0.5, says: decibels });
+const milliseconds = (value) => (value < 10 ? `${tenths.format(value)} ms` : `${Math.round(value)} ms`);
+// By octaves, as times and ratios are heard: the slider goes from 0 to 1.
+const octaves = (low, high, says) => ({
+  min: 0,
+  max: 1,
+  step: 0.01,
+  says,
+  value: (position) => Number((low * (high / low) ** position).toPrecision(3)),
+  position: (value) => Math.log(value / low) / Math.log(high / low),
+});
+
+// The single values beside the knobs: part and key in the state, address, word, scale.
+const SINGLE = [
+  ["gate", "threshold_db", "threshold", "Gate threshold", decibelScale(-80, 0)],
+  ["gate", "range_db", "range", "Gate range", decibelScale(-80, 0)],
+  ["gate", "attack_ms", "attack", "Gate attack", octaves(0.1, 100, milliseconds)],
+  ["gate", "hold_ms", "hold", "Gate hold", { min: 0, max: 2000, step: 10, says: milliseconds }],
+  ["gate", "release_ms", "release", "Gate release", octaves(5, 4000, milliseconds)],
+  ["comp", "threshold_db", "threshold", "Comp threshold", decibelScale(-60, 0)],
+  ["comp", "ratio", "ratio", "Comp ratio", octaves(1, 20, (value) => `${tenths.format(value)}:1`)],
+  ["comp", "attack_ms", "attack", "Comp attack", octaves(0.1, 200, milliseconds)],
+  ["comp", "release_ms", "release", "Comp release", octaves(5, 4000, milliseconds)],
+  ["comp", "makeup_db", "makeup", "Comp make-up", decibelScale(0, 24)],
+];
+
+// Opens to those values. Its sliders are made when it first opens: most strips never need them.
+function makeSingles(address) {
+  const node = make("details", "singles");
+  const summary = make("summary", "", "Single values");
+  // A knob that stands at 0 already can not be turned there: this gives both back to their knobs.
+  const back = make("button", "", "Back to the knobs");
+  back.type = "button";
+  back.addEventListener("click", () => {
+    summary.focus(); // The button goes, the focus stays.
+    for (const part of ["gate", "comp"]) {
+      if (last?.state.own?.[part]) {
+        ask({ op: "set", address: `${address}/${part}`, value: last.state[part] });
+      }
+    }
+  });
+  node.append(summary);
+  let knobs = null;
+  let last = null;
+  const fill = () => {
+    if (!node.open || last === null) {
+      return;
+    }
+    if (knobs === null) {
+      knobs = SINGLE.map(([part, , name, word, scale]) =>
+        makeKnob(`${address}/${part}/${name}`, word, word, scale),
+      );
+      node.append(...knobs.map((knob) => knob.node));
+    }
+    knobs.forEach((knob, index) => {
+      const [part, key] = SINGLE[index];
+      knob.update(last.state.dynamics[part][key], last.called);
+    });
+  };
+  node.addEventListener("toggle", fill);
+  return {
+    node,
+    // A pult older than these sends none.
+    update(state, called) {
+      node.hidden = !state.dynamics;
+      last = state.dynamics ? { state, called } : null;
+      if (!state.own?.gate && !state.own?.comp) {
+        back.remove();
+      } else if (!back.isConnected) {
+        summary.after(back);
+      }
+      back.setAttribute("aria-label", `Back to the knobs: ${called}`);
+      summary.setAttribute("aria-label", `Single values of ${called}`);
+      fill();
+    },
+  };
+}
+
+// A small slider for a number of a strip, on its `scale`. Its `update` leaves it alone while it is in
+// the hand; with `own` single values stand beside this knob, and its number says nothing.
+function makeKnob(address, word, what, scale = KNOB) {
+  const toValue = scale.value ?? Number;
+  const toPosition = scale.position ?? Number;
   const label = make("div", "knob");
   const name = make("span", "level", word);
   const slider = make("input");
   slider.type = "range";
-  slider.min = 0;
-  slider.max = 10;
-  slider.step = 0.5;
+  slider.min = scale.min;
+  slider.max = scale.max;
+  slider.step = scale.step;
   const value = make("span", "level");
-  const fader = makeFader(slider, (set) => ask({ op: "set", address, value: set }, true));
+  const fader = makeFader(slider, (set) => ask({ op: "set", address, value: toValue(set) }, true));
   label.append(name, fader.node, value);
-  const says = (amount) => (amount > 0 ? tenths.format(amount) : "off");
+  const say = (text) => {
+    value.textContent = text;
+    slider.setAttribute("aria-valuetext", text);
+  };
 
   const tell = () => {
-    value.textContent = says(Number(slider.value));
+    say(scale.says(toValue(Number(slider.value))));
   };
   slider.addEventListener("input", tell);
   slider.addEventListener("moved", tell);
-  const held = holdSlider(slider, (set) => ask({ op: "set", address, value: set }));
+  const held = holdSlider(slider, (set) => ask({ op: "set", address, value: toValue(set) }));
 
   return {
     node: label,
-    update(amount, called) {
+    update(amount, called, own = false) {
       slider.setAttribute("aria-label", `${what} of ${called}`);
       if (!held() && !fader.held()) {
-        slider.value = amount;
-        value.textContent = says(amount);
+        slider.value = toPosition(amount);
+        say(own ? "own" : scale.says(amount));
       }
     },
   };
@@ -454,6 +540,7 @@ function makeStrip(address, title, kind) {
   // What an input has before its fader, and a bus behind its sum.
   const gate = isInput ? makeKnob(`${address}/gate`, "Gate", "Gate") : null;
   const comp = isInput ? makeKnob(`${address}/comp`, "Comp", "Compressor") : null;
+  const singles = isInput ? makeSingles(address) : null;
   const eq = kind === "bus" ? make("button") : null;
   const limit = kind === "bus" ? make("button") : null;
   // Which strips are in view is this page's own business: the hub is not asked.
@@ -466,7 +553,7 @@ function makeStrip(address, title, kind) {
     });
     buttons.insertBefore(spill, more);
   } else if (isInput) {
-    extra.append(gate.node, comp.node);
+    extra.append(gate.node, comp.node, singles.node);
   } else {
     eq.type = "button";
     eq.className = "eq";
@@ -527,8 +614,9 @@ function makeStrip(address, title, kind) {
         spill.setAttribute("aria-label", `Spill ${called}`);
       } else if (isInput) {
         // A pult older than these says nothing of them: they read as off.
-        gate.update(state.gate ?? 0, called);
-        comp.update(state.comp ?? 0, called);
+        gate.update(state.gate ?? 0, called, Boolean(state.own?.gate));
+        comp.update(state.comp ?? 0, called, Boolean(state.own?.comp));
+        singles.update(state, called);
       } else {
         eq.setAttribute("aria-pressed", String(Boolean(state.eq_on)));
         eq.setAttribute("aria-label", `EQ of ${called}`);

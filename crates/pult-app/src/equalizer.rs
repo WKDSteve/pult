@@ -5,7 +5,8 @@
 //! in those bands are now; the curve then shows what the bands do at this moment, and faintly
 //! what they do at most. Below
 //! the buses a row per input: its equalizer, the switch that puts it before gate and compressor,
-//! its limiter, and under its curve its sidechain (what its gate and compressor listen to:
+//! its limiter, the switch DYN that opens the single values of gate and compressor, and under its
+//! curve its sidechain (what its gate and compressor listen to:
 //! another input, or itself through filters), its de-esser (the level above which the band of
 //! its sibilants goes down, where that band begins, and how much it takes now) and its ducker:
 //! the input that turns it down, how far and how fast, and how much it takes away now.
@@ -18,6 +19,7 @@ use pult_core::Band;
 use pult_core::deess::DeessParam;
 use pult_core::duck::{DuckChange, DuckParam};
 use pult_core::multiband::MultibandParam;
+use pult_core::own_values::DynamicsParam;
 use pult_core::response_db;
 use pult_core::sidechain::{SidechainChange, SidechainParam};
 use pult_core::view::{Action, BandKind, BusView, EQ_BANDS, InputView, MixerView};
@@ -154,6 +156,7 @@ fn input_row(
     actions: &mut Vec<Action>,
 ) {
     let p = &Theme::current().palette;
+    let mut opened = false;
     ui.horizontal(|ui| {
         head_switch(
             ui,
@@ -169,6 +172,7 @@ fn input_row(
             values,
             actions,
         );
+        opened = dynamics_switch(ui, index, input);
         ui.label(
             RichText::new(input.shown_name())
                 .size(12.5)
@@ -220,6 +224,12 @@ fn input_row(
         actions,
     );
     ui.add_space(2.0);
+    if opened {
+        for gate in [true, false] {
+            dynamics_line(ui, index, input, gate, values, actions);
+            ui.add_space(2.0);
+        }
+    }
     sidechain_line(ui, index, input, values, actions);
     ui.add_space(2.0);
     deess_line(ui, index, input, values, actions);
@@ -409,6 +419,53 @@ fn dial_line(ui: &mut Ui, line: &DialLine<'_>, values: &mut Values<'_>, actions:
             },
         );
     });
+}
+
+/// The switch that opens the single values of the gate and the compressor of an input, and whether
+/// they are open. Only this window's business: the desk is not asked.
+fn dynamics_switch(ui: &mut Ui, index: usize, input: &InputView) -> bool {
+    let id = eframe::egui::Id::unique(("single values", index));
+    let mut open = ui.data(|data| data.get_temp(id).unwrap_or(false));
+    let label = format!("{} gate and compressor values", input.shown_name());
+    let size = vec2(SWITCH_SIZE[0], SWITCH_SIZE[1]);
+    if toggle(ui, &mut open, "DYN", &label, Role::Assign, size).changed() {
+        ui.data_mut(|data| data.insert_temp(id, open));
+    }
+    open
+}
+
+/// The single values of the gate (`gate`) or the compressor of an input, and whether they are its
+/// own or where the knob has them.
+fn dynamics_line(
+    ui: &mut Ui,
+    index: usize,
+    input: &InputView,
+    gate: bool,
+    values: &mut Values<'_>,
+    actions: &mut Vec<Action>,
+) {
+    let own = input.own.has(gate);
+    let (head, params, texts) = if gate {
+        let texts = ["THR", "RANGE", "ATT", "HOLD", "REL"];
+        ("GATE", DynamicsParam::GATE, texts)
+    } else {
+        let texts = ["THR", "RATIO", "ATT", "REL", "GAIN"];
+        ("COMPRESSOR", DynamicsParam::COMP, texts)
+    };
+    let at = |which: usize| Binding::Input(index, InputParam::Dynamics(params[which]));
+    let dials: [_; 5] = std::array::from_fn(|which| (at(which), texts[which]));
+    let line = DialLine {
+        head: head.to_owned(),
+        active: own,
+        under: if own { "own values" } else { "from its knob" },
+        says: if own {
+            "the next turn of its knob replaces them".to_owned()
+        } else {
+            "turn one, and all of them are its own".to_owned()
+        },
+        dials: &dials,
+    };
+    dial_line(ui, &line, values, actions);
 }
 
 /// The de-esser of an input: how much it takes from the band of the sibilants now, and its

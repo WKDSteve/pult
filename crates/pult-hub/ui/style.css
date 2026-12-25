@@ -240,6 +240,22 @@ p {
   align-items: center;
 }
 
+.strip .singles {
+  grid-column: 1 / -1;
+}
+
+.singles summary {
+  min-block-size: var(--target);
+  align-content: center;
+  color: var(--muted);
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.strip .singles .knob {
+  grid-template-columns: 7rem minmax(0, 1fr) 4.5rem;
+}
+
 .strip .eq {
   grid-column: 1;
   justify-self: start;

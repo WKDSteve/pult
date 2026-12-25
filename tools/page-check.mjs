@@ -353,6 +353,53 @@ try {
   await setOutside("input/1/comp", 0);
   await follows(knob, "0");
 
+  // The single values open beside the knobs; the knob says so, and its next turn replaces them.
+  const threshold = page.getByRole("slider", { name: "Gate threshold of CABLE" });
+  check("the single values start closed", (await threshold.count()) === 0);
+  // The summary by its element: which role it has differs between browsers.
+  await page.locator("summary[aria-label^='Single values of CABLE']").click();
+  await threshold.waitFor();
+  const gateKnob = page.getByRole("slider", { name: "Gate of CABLE" });
+  check("the knob says off", (await gateKnob.getAttribute("aria-valuetext")) === "off");
+  await threshold.fill("-40");
+  await page.waitForFunction(() =>
+    document.getElementById("notice").textContent.includes("gate threshold"),
+  );
+  check("a single value arrives", true);
+  const saysOwn = (own) =>
+    page.waitForFunction(
+      (want) =>
+        (document.querySelector("[aria-label^='Gate of CABLE']").getAttribute("aria-valuetext") ===
+          "own") ===
+        want,
+      own,
+    );
+  await saysOwn(true);
+  check("the knob says own", true);
+  const ratio = page.getByRole("slider", { name: "Comp ratio of CABLE" });
+  await setOutside("input/1/comp/ratio", 20);
+  check("a ratio follows another client", await follows(ratio, "1"));
+  await gateKnob.fill("2");
+  await page.waitForFunction(() =>
+    document.getElementById("notice").textContent.includes("replaces its own values"),
+  );
+  await saysOwn(false);
+  check("the turn of the knob replaces them and says so", true);
+  check("the value goes where the knob has it", await follows(threshold, "-52"));
+  // With the knob at 0 there is nothing to turn down: the button takes them away.
+  await setOutside("input/1/gate", 0);
+  await setOutside("input/1/gate/threshold", -40);
+  await saysOwn(true);
+  const back = page.locator("button[aria-label^='Back to the knobs: CABLE']");
+  await back.click();
+  await saysOwn(false);
+  await back.waitFor({ state: "detached" });
+  check("and leaves the focus where it was opened",
+    await page.evaluate(() => document.activeElement.matches(".singles summary")));
+  check("the button gives both back to their knobs",
+    (await gateKnob.getAttribute("aria-valuetext")) === "off" &&
+      (await page.getByRole("slider", { name: "Compressor of CABLE" }).getAttribute("aria-valuetext")) === "off");
+
   // The switch of a limiter comes back through the state too.
   const limit = page.getByRole("button", { name: "LIM of A1" });
   check("the limiter starts on", (await limit.getAttribute("aria-pressed")) === "true");
@@ -587,6 +634,18 @@ try {
   await follows(fader, "-20");
   let at = await place();
   await shot("phone", deck);
+  // The single values fit a phone too, and closing them puts everything back.
+  await deck.locator("button.more[aria-label^='More of CABLE']").tap();
+  const singles = deck.locator("summary[aria-label^='Single values of CABLE']");
+  await singles.tap();
+  await deck.getByRole("slider", { name: "Comp make-up of CABLE" }).waitFor();
+  check("the open single values fit the phone",
+    await deck.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await shot("phone-singles", deck);
+  await singles.tap();
+  await deck.locator("button.more[aria-label^='More of CABLE']").tap();
+  await deck.evaluate(() => scrollTo(0, 0));
+  at = await place();
 
   await deck.touchscreen.tap(at.left + at.width * 0.95, at.y);
   await pause(400);
