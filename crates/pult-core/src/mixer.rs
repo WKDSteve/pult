@@ -198,7 +198,7 @@ pub struct InputStats {
     /// The resampler's latest correction against clock drift, in parts per million: how
     /// many more input frames it takes per output frame than the nominal rates say.
     pub correction_ppm: AtomicF32,
-    /// Frames skipped once at the end of a settling phase.
+    /// Frames skipped to take back what piled up while the devices started.
     pub aligned: Counter,
     /// What waits in the ring after a read, in milliseconds, as the drift control averages
     /// it: this long the input is held before its bus takes it. While the ring primes, what
@@ -2009,6 +2009,27 @@ mod tests {
         assert!((out[out.len() - 1] - 0.5).abs() < 2e-3);
         let first = out.iter().position(|&o| o != 0.0).expect("it plays");
         assert!(out[first + 480..].iter().all(|&o| (o - 0.5).abs() < 0.01));
+    }
+
+    #[test]
+    fn an_output_that_stutters_as_it_starts_counts_no_dropout() {
+        let (mut capture, input, handle) = connect(InputConfig {
+            settle: 96_000,
+            ..config(2, 480)
+        });
+        let (mut mixer, _bus) = Mixer::new(vec![input], 2);
+        let block = vec![0.2; PERIOD * 2];
+        let mut out = vec![0.0; PERIOD * 2];
+        for callback in 0..100 {
+            // The second callback of the output comes late: the input went on meanwhile.
+            for _ in 0..if callback == 1 { 20 } else { 1 } {
+                capture.push(&block);
+            }
+            mixer.process(&mut out);
+        }
+        assert_eq!(handle.stats.resyncs.get(), 0);
+        assert_eq!(handle.stats.underruns.get(), 0);
+        assert!(handle.stats.aligned.get() >= 18 * PERIOD as u64);
     }
 
     #[test]

@@ -90,7 +90,9 @@ ran 1:00:00: 0 dropouts (0.0 per hour), 0 frames lost, 0 samples clipped
 
 Nach dem Start (und nach jedem Aussetzer) misst pult zwei Sekunden lang, wo sich der Puffer einpendelt, und
 überspringt einen Überschuss dann auf einmal, statt ihn langsam über den Resampler abzubauen. Die Spalte
-`aligned` zählt diese übersprungenen Frames; typisch sind einige hundert (ein paar Millisekunden).
+`aligned` zählt diese übersprungenen Frames; typisch sind einige hundert (ein paar Millisekunden). Stockt ein Gerät beim
+Anlaufen so, dass der Puffer schon in diesen zwei Sekunden weit überläuft, springt pult sofort zurück; auch das zählt
+einmal als `aligned`, erst ein weiteres Mal als `resync`.
 
 Geht ein Eingang auf mehrere Busse, zählen Statuszeile und Protokoll seine Werte über alle Busse zusammen. Je Bus gibt
 es die Spalten `<Bus>_peak_db`, `<Bus>_clipped` und `<Bus>_limited_db` (wie weit der Limiter zurückgedreht hat). Für jedes Gerät stehen außerdem `present` (1 spielt, 0 ist weg) und
