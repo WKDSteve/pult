@@ -145,9 +145,13 @@ fn in_a_narrow_window_the_vcas_scroll_with_the_inputs() {
     harness.run_steps(2);
     let first = "CABLE Output (VB-Audio Virtual Cable) mute";
     assert!(left(&harness, "Musik mute") < left(&harness, first));
+    let spill = left(&harness, "Musik spill");
     harness.get_by_label("Musik spill").click();
     harness.run_steps(2);
     assert_eq!(harness.state().state.spill(), Some("Musik"));
+    // The buses are gone, but the button stays under the pointer for the click that ends it.
+    let now = left(&harness, "Musik spill");
+    assert!((now - spill).abs() < 0.5, "{spill} to {now}");
 }
 
 #[test]

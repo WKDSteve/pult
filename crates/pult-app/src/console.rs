@@ -455,11 +455,13 @@ fn console(
     let mut fixed: Vec<&Strip> = strips(Place::BusSection).collect();
     let mut row: Vec<&Strip> = strips(Place::InputRow).collect();
     // Many VCAs would leave the inputs no room: then they stand before them and scroll along.
+    // What spill hides counts too, or its button would move away under the pointer.
     #[allow(clippy::cast_precision_loss)]
     let section =
         |strips: usize| strips as f32 * (m.bus_strip_width + m.strip_gap) + 2.0 * m.strip_gap + 1.0;
     let room = INPUTS_IN_VIEW * (m.strip_width + m.strip_gap);
-    if ui.available_width() - section(fixed.len()) < room {
+    let all = view.vcas.len() + view.buses.len();
+    if ui.available_width() - section(all) < room {
         let vcas = fixed.iter().filter(|strip| is_vca(strip)).copied();
         row.splice(0..0, vcas.collect::<Vec<_>>());
         fixed.retain(|strip| !is_vca(strip));
