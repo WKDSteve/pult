@@ -1240,10 +1240,15 @@ impl Running {
             return Err(err);
         }
         self.mark(index, true);
-        Ok(Change::Backup {
+        Ok(self.on_backup(index))
+    }
+
+    /// Says that the bus of the slot `index` plays on its backup now.
+    fn on_backup(&self, index: usize) -> Change {
+        Change::Backup {
             label: self.own_label(index),
-            device: name,
-        })
+            device: self.slots[index].name.clone(),
+        }
     }
 
     /// While the backup of a bus plays: looks for the bus's own device, lets it play silence for
@@ -1669,31 +1674,108 @@ fn buffering(sample_rate: u32, latency_ms: u32) -> (usize, usize, usize) {
     (target, band, capacity)
 }
 
-/// The output device of a bus, found before its mixer exists.
-struct FoundBus {
-    device: Device,
+/// The output device a bus starts on, found before its mixer exists.
+struct FoundBus<T> {
+    device: T,
     name: String,
-    config: SupportedStreamConfig,
+    /// The device is the backup of the bus; its own is not plugged in.
+    on_backup: bool,
 }
 
-/// Finds the output device of every bus, each device at most once.
-fn find_buses(host: &cpal::Host, spec: &RouteSpec) -> Result<Vec<FoundBus>, Error> {
-    let mut found: Vec<FoundBus> = Vec::with_capacity(spec.buses.len());
-    for bus in &spec.buses {
-        let (device, name, config) = find_device(host, Role::Output, &bus.device)?;
-        if let Some(other) = found.iter().position(|b| b.name == name) {
-            return Err(Error::InvalidRoute(format!(
-                "buses {} and {} both play on {name}",
-                spec.buses[other].name, bus.name
-            )));
+/// Chooses the output device of every bus, each device at most once: its own, or its backup when
+/// the own one is not plugged in. `find` looks a device up by the name of the profile and says its
+/// full one. A bus on its backup runs at the backup's rate, since nobody knows that of a device
+/// that is not there; its own device has to come back at it ([`require_rate`]).
+fn find_buses<T>(
+    spec: &RouteSpec,
+    find: impl Fn(&str) -> Result<(T, String), Error>,
+) -> Result<Vec<FoundBus<T>>, Error> {
+    // The own devices first: a backup must not take the one of a later bus.
+    let mut own: Vec<Result<(T, String), Error>> = Vec::with_capacity(spec.buses.len());
+    for (index, bus) in spec.buses.iter().enumerate() {
+        let found = match find(&bus.device) {
+            Err(err) if !is_absent(&err) || bus.backup.is_none() => return Err(err),
+            found => found,
+        };
+        if let Ok((_, name)) = &found {
+            let same = |other: &Result<(T, String), Error>| {
+                other.as_ref().is_ok_and(|(_, other)| other == name)
+            };
+            if let Some(other) = own.iter().position(same) {
+                return Err(Error::InvalidRoute(format!(
+                    "buses {} and {} both play on {name}",
+                    spec.buses[other].name, spec.buses[index].name
+                )));
+            }
         }
-        found.push(FoundBus {
+        own.push(found);
+    }
+    let mut names: Vec<Option<String>> = own
+        .iter()
+        .map(|found| found.as_ref().ok().map(|(_, name)| name.clone()))
+        .collect();
+    let mut buses = Vec::with_capacity(own.len());
+    for (index, own) in own.into_iter().enumerate() {
+        let on_backup = own.is_err();
+        let (device, name) = match own {
+            Ok(found) => found,
+            Err(missing) => start_on_backup(spec, index, &names, missing, &find)?,
+        };
+        names[index] = Some(name.clone());
+        buses.push(FoundBus {
             device,
             name,
-            config,
+            on_backup,
         });
     }
-    Ok(found)
+    Ok(buses)
+}
+
+/// The names of the buses' own devices: the full one of a device that is there, else what the
+/// profile says.
+fn own_names<'a, T>(spec: &'a RouteSpec, found: &'a [FoundBus<T>]) -> Vec<&'a str> {
+    let name = |(bus, found): (&'a BusSpec, &'a FoundBus<T>)| {
+        if found.on_backup {
+            bus.device.as_str()
+        } else {
+            found.name.as_str()
+        }
+    };
+    spec.buses.iter().zip(found).map(name).collect()
+}
+
+/// The backup of the bus `index`, whose own device is `missing`; `names` are the devices the buses
+/// play on so far.
+fn start_on_backup<T>(
+    spec: &RouteSpec,
+    index: usize,
+    names: &[Option<String>],
+    missing: Error,
+    find: impl Fn(&str) -> Result<(T, String), Error>,
+) -> Result<(T, String), Error> {
+    let Some(backup) = &spec.buses[index].backup else {
+        return Err(missing);
+    };
+    let found = find(backup).and_then(|(device, name)| {
+        let users = spec
+            .buses
+            .iter()
+            .zip(names)
+            .map(|(bus, playing)| BackupUser {
+                bus: &bus.name,
+                own: &bus.device,
+                playing: playing.as_deref(),
+            });
+        backup_is_free(&name, index, users)?;
+        Ok((device, name))
+    });
+    found.map_err(|backup| {
+        if is_absent(&backup) {
+            missing
+        } else {
+            Error::InvalidRoute(format!("{missing}; {backup}"))
+        }
+    })
 }
 
 /// Where an input's rings go and how they buffer.
@@ -1911,13 +1993,18 @@ pub fn start(spec: &RouteSpec) -> Result<Running, Error> {
     let host = cpal::default_host();
     let now = Instant::now();
 
-    let found_buses = find_buses(&host, spec)?;
-    let own: Vec<&str> = found_buses.iter().map(|bus| bus.name.as_str()).collect();
+    let found_buses = find_buses(spec, |wanted| {
+        let (device, name, config) = find_device(&host, Role::Output, wanted)?;
+        Ok(((device, config), name))
+    })?;
+    let own = own_names(spec, &found_buses);
     let taken = taken_backups(spec, &own, |backup| {
         let found = find_device(&host, Role::Output, backup);
         found.ok().map(|(_, name, _)| name)
     });
-    let bus_rates: Vec<u32> = found_buses.iter().map(|b| b.config.sample_rate()).collect();
+    let bus_rates: Vec<u32> = (found_buses.iter())
+        .map(|bus| bus.device.1.sample_rate())
+        .collect();
 
     let mut bus_inputs: Vec<Vec<MixerInput>> = spec.buses.iter().map(|_| Vec::new()).collect();
     let mut rings = Rings {
@@ -1948,11 +2035,12 @@ pub fn start(spec: &RouteSpec) -> Result<Running, Error> {
     let mut buses = Vec::with_capacity(spec.buses.len());
     let mut meters = Vec::with_capacity(spec.buses.len());
     for ((bus, found), mixer_inputs) in spec.buses.iter().zip(found_buses).zip(bus_inputs) {
-        let channels = usize::from(found.config.channels());
+        let (device, config) = found.device;
+        let channels = usize::from(config.channels());
         let (mut mixer, handle) = Mixer::new(mixer_inputs, channels);
         // The input streams open first; nothing may pile up until this bus's stream calls back.
         mixer.suspend();
-        let sample_rate = found.config.sample_rate();
+        let sample_rate = config.sample_rate();
         let loudness = match pult_core::loudness(channels, sample_rate, 2.0) {
             Ok((tap, meter, stats)) => {
                 mixer.set_loudness(tap);
@@ -1964,8 +2052,9 @@ pub fn start(spec: &RouteSpec) -> Result<Running, Error> {
         set_up_bus(&handle, spec, buses.len());
         let mut slot = Slot::new(Role::Output, &bus.device, Feed::Bus(Box::new(mixer)), now);
         slot.backup.clone_from(&bus.backup);
+        slot.on_backup = found.on_backup;
         slots.push(slot);
-        opening.push(Opening::Device(found.device, found.config));
+        opening.push(Opening::Device(device, config));
         buses.push(RunningBus {
             name: bus.name.clone(),
             device: found.name,
@@ -1992,6 +2081,12 @@ pub fn start(spec: &RouteSpec) -> Result<Running, Error> {
         alarm: alarm::Alarm::watching(),
     };
     running.apply_monitors();
+    open_all(&mut running, &opening)?;
+    Ok(running)
+}
+
+/// Opens every slot of `running` on what was found for it.
+fn open_all(running: &mut Running, opening: &[Opening]) -> Result<(), Error> {
     // Inputs first: a ring opens with the first callback of its output, and primes faster
     // when its input already delivers.
     for (index, opening) in opening.iter().enumerate() {
@@ -2009,8 +2104,12 @@ pub fn start(spec: &RouteSpec) -> Result<Running, Error> {
         };
         running.slots[index].open(&source, &running.xruns)?;
         running.mark(index, true);
+        if running.slots[index].on_backup {
+            let told = running.on_backup(index);
+            running.untold.push(told);
+        }
     }
-    Ok(running)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2217,6 +2316,115 @@ mod tests {
         assert_eq!(running.supervise(), []);
         // A save keeps what the profile said.
         assert_eq!(running.spec.buses[0].backup.as_deref(), Some("USB Audio"));
+    }
+
+    /// Looks for the outputs of a bus among `plugged`, as [`start`] does among real ones.
+    fn look<'a>(plugged: &'a [&str]) -> impl Fn(&str) -> Result<((), String), Error> + 'a {
+        move |wanted| {
+            let role = Role::Output;
+            let at = select(wanted, plugged).map_err(|source| Error::Select { role, source })?;
+            Ok(((), plugged[at].to_owned()))
+        }
+    }
+
+    #[test]
+    fn a_bus_starts_on_its_backup_when_its_own_device_is_missing() {
+        let mut spec = route(vec![InputSpec::new("in", 0.0, vec![0])], 2);
+        spec.buses[0].device = "Focusrite".into();
+        spec.buses[0].backup = Some("Realtek".into());
+        spec.buses[1].device = "Headset".into();
+        let start = |spec: &RouteSpec, plugged: &[&str]| {
+            find_buses(spec, look(plugged)).map(|buses| {
+                let of = |bus: FoundBus<()>| (bus.name, bus.on_backup);
+                buses.into_iter().map(of).collect::<Vec<_>>()
+            })
+        };
+        let bus = |name: &str, on_backup| (name.to_owned(), on_backup);
+        let all = ["Speakers (Focusrite)", "Boxes (Realtek)", "Headset (Two)"];
+        assert_eq!(
+            start(&spec, &all).expect("all there"),
+            [bus(all[0], false), bus(all[2], false)]
+        );
+        assert_eq!(
+            start(&spec, &all[1..]).expect("the backup"),
+            [bus(all[1], true), bus(all[2], false)]
+        );
+        // Without a backup, or without it plugged in, it is the error of the own device.
+        let why = |spec: &RouteSpec, plugged: &[&str]| {
+            start(spec, plugged).expect_err("no device").to_string()
+        };
+        let missing = why(&spec, &all[2..]);
+        assert!(
+            missing.contains("Focusrite") && !missing.contains("Realtek"),
+            "{missing}"
+        );
+        assert!(why(&spec, &all[..2]).contains("Headset"));
+        spec.buses[0].backup = None;
+        assert!(why(&spec, &all[1..]).contains("Focusrite"));
+    }
+
+    #[test]
+    fn the_find_error_of_a_device_that_is_there_stays_the_error_of_the_start() {
+        let mut spec = route(vec![InputSpec::new("in", 0.0, vec![0])], 1);
+        spec.buses[0].device = "Focusrite".into();
+        spec.buses[0].backup = Some("Realtek".into());
+        // Two match: the profile has to say which, a backup would only hide it.
+        let plugged = [
+            "Speakers (Focusrite)",
+            "Line (Focusrite)",
+            "Boxes (Realtek)",
+        ];
+        let found = find_buses(&spec, look(&plugged));
+        let why = found.err().expect("ambiguous").to_string();
+        assert!(why.contains("Line (Focusrite)"), "{why}");
+    }
+
+    #[test]
+    fn a_backup_at_the_start_takes_no_device_of_another_bus() {
+        let mut spec = route(vec![InputSpec::new("in", 0.0, vec![0])], 2);
+        spec.buses[0].device = "Focusrite".into();
+        spec.buses[0].backup = Some("USB".into());
+        spec.buses[1].device = "Headset".into();
+        // The later bus has it as its own.
+        let why = |spec: &RouteSpec, plugged: &[&str]| {
+            let found = find_buses(spec, look(plugged));
+            found.err().expect("taken").to_string()
+        };
+        let taken = why(&spec, &["Headset (USB)"]);
+        assert!(taken.contains("Focusrite"), "{taken}");
+        assert!(
+            taken.contains("its backup Headset (USB) belongs to bus A2"),
+            "{taken}"
+        );
+        // The other one starts on the same backup.
+        spec.buses[1].backup = Some("Boxes".into());
+        let taken = why(&spec, &["Boxes (USB)"]);
+        assert!(
+            taken.contains("bus A2: its backup Boxes (USB) belongs to bus A1"),
+            "{taken}"
+        );
+    }
+
+    /// With a real stream: a bus whose own device is not there starts on its backup and says so.
+    /// Plays silence on an output a measuring run may use.
+    #[test]
+    #[ignore = "needs Voicemeeter In 5"]
+    fn a_route_starts_on_the_backup() {
+        let program = std::env::current_exe().expect("this program");
+        let program = program.file_name().expect("a name").to_string_lossy();
+        let mut input = InputSpec::new(program, 0.0, vec![0]);
+        input.kind = InputKind::Process;
+        let mut spec = route(vec![input], 1);
+        spec.buses[0].device = "no such device".into();
+        spec.buses[0].backup = Some("Voicemeeter In 5".into());
+        let mut running = start(&spec).expect("the route starts");
+        let told = running.supervise();
+        assert!(matches!(told[..], [Change::Backup { .. }]), "{told:?}");
+        assert!(told[0].to_string().starts_with("A1 no such device: "));
+        std::thread::sleep(Duration::from_secs(2));
+        assert_eq!(running.supervise(), [], "it plays on without a word");
+        assert!(running.buses[0].present && running.slots[1].on_backup);
+        assert_eq!(running.buses[0].outages, 0);
     }
 
     /// The whole way with real streams: the own device fails, the backup takes over, the own one
