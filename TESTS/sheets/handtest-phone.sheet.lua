@@ -14,6 +14,8 @@ return {
         .. " adb reverse tcp:PORT tcp:PORT, then adb shell am start -a android.intent.action.VIEW -d 'LINK':"
         .. " the desk is shown in Chrome on the phone?",
     },
-    { ask = "The finger hits the intended button or slider and not its neighbour, and a slider is dragged without a slip (the 44 px are measured)?" },
+    {
+      ask = "The finger hits the intended button or slider and not its neighbour, and a slider is dragged without a slip (the 44 px are measured)?",
+    },
   },
 }
