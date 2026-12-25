@@ -233,6 +233,11 @@ fn keyed_span(binding: Binding) -> Option<Span> {
             DeessParam::Threshold => Span::even(param.range()),
             DeessParam::Freq => Span::octaves(param.range()),
         }),
+        Binding::Input(_, InputParam::Dynamics(param)) => Some(if param.by_octaves() {
+            Span::octaves(param.range())
+        } else {
+            Span::even(param.range())
+        }),
         Binding::Input(_, InputParam::Duck(duck)) => duck.range().map(Span::even),
         Binding::Input(_, InputParam::Sidechain(param)) => param.range().map(Span::octaves),
         _ => None,
@@ -328,7 +333,10 @@ impl Param {
             }
             Binding::Input(
                 _,
-                InputParam::Duck(_) | InputParam::Sidechain(_) | InputParam::Deess(_),
+                InputParam::Dynamics(_)
+                | InputParam::Duck(_)
+                | InputParam::Sidechain(_)
+                | InputParam::Deess(_),
             ) => {
                 let no_knob = || format!("{target} names an input, which no control can say");
                 Self::Knob(binding, keyed_span(binding).ok_or_else(no_knob)?)
@@ -692,6 +700,7 @@ impl Map {
                         | Value::Lookahead(number)
                         | Value::Delay(number),
                     ) => span.pos(number),
+                    Some(Value::Dynamics(change)) => span.pos(change.value),
                     Some(Value::Duck(change)) => span.pos(change.number()),
                     Some(Value::Sidechain(change)) => span.pos(change.number()),
                     Some(Value::Deess(change)) => span.pos(change.number()),

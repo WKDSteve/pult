@@ -169,6 +169,10 @@ pub struct InputState {
     /// Its equalizer comes before gate and compressor instead of after them.
     #[serde(default)]
     pub eq_pre: bool,
+    /// The own values of its gate and compressor, `null` where the knob says all; none from a run
+    /// older than them.
+    #[serde(default)]
+    pub own: crate::own_values::OwnDynamics,
     /// Whether its limiter is on.
     #[serde(default)]
     pub limit_on: bool,
@@ -489,6 +493,7 @@ impl InputState {
             pan: input.pan,
             gate: input.gate,
             comp: input.comp,
+            own: input.own,
             automix: input.automix,
             automix_weight_db: input.automix_weight_db,
             automix_gain_db: input.automix_gain_db,
@@ -766,6 +771,9 @@ fn set_of(command: &Command) -> Option<(Place, String, OpValue, u32)> {
             let (param, value) = strip_op(change);
             at(Input(input), param, value)
         }
+        Command::Dynamics(input, change) => {
+            at(Input(input), change.param.address(), Number(change.value))
+        }
         Command::Duck(input, change) => at(
             Input(input),
             change.param().address(),
@@ -1020,6 +1028,11 @@ fn value_for(binding: Binding, value: &OpValue, address: &str) -> Result<Value, 
         (Binding::Input(_, InputParam::Gate), OpValue::Number(amount)) => {
             check_amount("gate", wants_number(*amount)?).map(Value::Amount)
         }
+        (Binding::Input(_, InputParam::Dynamics(param)), OpValue::Number(number)) => param
+            .change(wants_number(*number)?)
+            .checked()
+            .map(Value::Dynamics)
+            .map_err(|why| format!("{address}: {why}")),
         (Binding::Input(_, InputParam::Duck(duck)), OpValue::Number(number)) => duck
             .change(wants_number(*number)?)
             .checked()
@@ -1427,6 +1440,27 @@ mod tests {
         ] {
             let op = Op::of_command(&Command::Limit(1, change), &state).expect("an op");
             assert_eq!(op.action(&view), Ok(Action::BusLimit { bus: 1, change }));
+        }
+    }
+
+    #[test]
+    fn a_single_value_becomes_the_op_for_its_address() {
+        let view = view();
+        let state = State::new(&view, Vec::new());
+        let action = |command: &Command| {
+            Op::of_command(command, &state)
+                .expect("an op")
+                .action(&view)
+        };
+        for param in crate::own_values::DynamicsParam::all() {
+            let change = param.change(param.range().0);
+            assert_eq!(
+                action(&Command::Dynamics(1, change)),
+                Ok(Action::InputDynamics { input: 1, change })
+            );
+            let too_much = param.change(param.range().1 + 1.0);
+            let why = action(&Command::Dynamics(1, too_much)).expect_err("out of range");
+            assert!(why.contains(&param.title()), "{why}");
         }
     }
 

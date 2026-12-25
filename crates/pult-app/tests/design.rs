@@ -112,6 +112,7 @@ fn showcase_inputs(t: f64) -> Vec<InputView> {
                 pan: [0.0, -0.35, 0.25, 0.0, 0.0, 0.0, 0.0][i],
                 gate: [3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0][i],
                 comp: [4.0, 2.5, 0.0, 0.0, 0.0, 0.0, 0.0][i],
+                own: pult_core::own_values::OwnDynamics::default(),
                 // Mic 1 and Guitar share the automixer; Mic 1 speaks.
                 automix: i < 2,
                 automix_weight_db: 0.0,

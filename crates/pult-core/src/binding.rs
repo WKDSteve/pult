@@ -16,6 +16,7 @@ use crate::duck::{DuckChange, DuckParam};
 use crate::eq::{BandChange, BandKind, EQ_BANDS};
 use crate::limiter::LimitChange;
 use crate::multiband::MultibandParam;
+use crate::own_values::{DynamicsChange, DynamicsParam};
 use crate::sidechain::{SidechainChange, SidechainParam};
 use crate::strip::StripChange;
 use crate::view::{Action, BusView, GAIN_RANGE_DB, InputView, MixerView};
@@ -35,6 +36,8 @@ pub enum InputParam {
     Gate,
     /// Its compressor, as one knob.
     Comp,
+    /// One value of its gate or its compressor beside the knob.
+    Dynamics(DynamicsParam),
     /// Whether it takes part in the automixer.
     Automix,
     /// Its priority in the automixer, in dB.
@@ -249,6 +252,8 @@ pub enum Value {
     Percent(f32),
     /// A delay in milliseconds.
     Delay(f32),
+    /// One value of a gate or a compressor, as the change that sets it.
+    Dynamics(DynamicsChange),
     /// One setting of a ducker, as the change that sets it.
     Duck(DuckChange),
     /// One setting of a sidechain, as the change that sets it.
@@ -433,6 +438,7 @@ impl Binding {
                     InputParam::Lpf => "lpf",
                     InputParam::Delay => "delay",
                     InputParam::Width => "width",
+                    InputParam::Dynamics(param) => param.address(),
                     InputParam::Duck(duck) => duck.address(),
                     InputParam::Sidechain(param) => param.address(),
                     InputParam::Deess(param) => param.address(),
@@ -508,6 +514,9 @@ impl Binding {
                     InputParam::Lpf => Value::Freq(input.strip.lpf_hz),
                     InputParam::Delay => Value::Delay(input.strip.delay_ms),
                     InputParam::Width => Value::Percent(input.strip.width),
+                    InputParam::Dynamics(param) => {
+                        Value::Dynamics(param.change(input.own.read(param, input.gate, input.comp)))
+                    }
                     InputParam::Duck(duck) => Value::Duck(duck.read(&input.duck)),
                     InputParam::Sidechain(param) => Value::Sidechain(param.read(&input.sidechain)),
                     InputParam::Deess(param) => Value::Deess(param.read(&input.deess)),
@@ -580,6 +589,20 @@ impl Binding {
         })
     }
 
+    /// [`Self::write`] for a value of the gate, the compressor or the ducker of `input`; `None`
+    /// for the change of another one.
+    fn write_dynamics(self, input: usize, value: Value) -> Option<Action> {
+        match (self, value) {
+            (Self::Input(_, InputParam::Dynamics(param)), Value::Dynamics(change)) => {
+                (change.param == param).then_some(Action::InputDynamics { input, change })
+            }
+            (Self::Input(_, InputParam::Duck(duck)), Value::Duck(change)) => {
+                (change.param() == duck).then_some(Action::InputDuck { input, change })
+            }
+            _ => None,
+        }
+    }
+
     /// The action that sets the parameter to `value`; `None` for a meter, which is only read,
     /// and for a value of the wrong kind. A gain below the mixer's range (a fader's off) is
     /// sent as its lowest gain.
@@ -614,10 +637,8 @@ impl Binding {
             (Self::Input(input, InputParam::AutomixWeight), Value::Gain(db)) => {
                 Action::InputAutomixWeight { input, db }
             }
-            (Self::Input(input, InputParam::Duck(duck)), Value::Duck(change))
-                if change.param() == duck =>
-            {
-                Action::InputDuck { input, change }
+            (Self::Input(input, InputParam::Dynamics(_) | InputParam::Duck(_)), value) => {
+                return self.write_dynamics(input, value);
             }
             (Self::Input(input, param), value) if strip_change(param, value).is_some() => {
                 Action::InputStrip {
@@ -774,16 +795,11 @@ impl Binding {
             Self::Input(index, InputParam::Lpf) => format!("{} low-pass", input(index)),
             Self::Input(index, InputParam::Delay) => format!("{} delay", input(index)),
             Self::Input(index, InputParam::Width) => format!("{} width", input(index)),
+            Self::Input(index, InputParam::Dynamics(param)) => {
+                format!("{} {}", input(index), param.title())
+            }
             Self::Input(index, InputParam::Duck(duck)) => {
-                let what = match duck {
-                    DuckParam::Depth => "ducking depth",
-                    DuckParam::Key => "ducking key",
-                    DuckParam::Threshold => "ducking threshold",
-                    DuckParam::Attack => "ducking attack",
-                    DuckParam::Hold => "ducking hold",
-                    DuckParam::Release => "ducking release",
-                };
-                format!("{} {what}", input(index))
+                format!("{} {}", input(index), duck_title(duck))
             }
             Self::Input(index, InputParam::Sidechain(param)) => {
                 let what = match param {
@@ -894,7 +910,9 @@ fn input_param(word: &str) -> Option<InputParam> {
             InputParam::EqBand(index, BandParam::from_word(setting)?)
         }
         other => {
-            if let Some(param) = SidechainParam::from_address(other) {
+            if let Some(param) = DynamicsParam::from_address(other) {
+                InputParam::Dynamics(param)
+            } else if let Some(param) = SidechainParam::from_address(other) {
                 InputParam::Sidechain(param)
             } else if let Some(param) = DeessParam::from_address(other) {
                 InputParam::Deess(param)
@@ -903,6 +921,18 @@ fn input_param(word: &str) -> Option<InputParam> {
             }
         }
     })
+}
+
+/// What a setting of a ducker is called for assistive technology.
+fn duck_title(param: DuckParam) -> &'static str {
+    match param {
+        DuckParam::Depth => "ducking depth",
+        DuckParam::Key => "ducking key",
+        DuckParam::Threshold => "ducking threshold",
+        DuckParam::Attack => "ducking attack",
+        DuckParam::Hold => "ducking hold",
+        DuckParam::Release => "ducking release",
+    }
 }
 
 /// The change of a channel strip that `value` makes of `param`, if it is one.
@@ -1170,6 +1200,31 @@ mod tests {
             key.title(&view),
             format!("{} sidechain key", view.inputs[0].name)
         );
+    }
+
+    #[test]
+    fn a_single_value_of_a_gate_reads_where_the_knob_has_it_and_writes_its_change() {
+        let mut view = view();
+        for param in DynamicsParam::all() {
+            let binding = Binding::Input(0, InputParam::Dynamics(param));
+            let address = binding.address(&view).expect("an address");
+            assert_eq!(address, format!("input/1/{}", param.address()));
+            assert_eq!(Binding::parse(&address, &view), Ok(binding));
+        }
+        let threshold = Binding::Input(0, InputParam::Dynamics(DynamicsParam::GateThreshold));
+        view.inputs[0].gate = 5.0;
+        view.inputs[0].comp = 0.0;
+        let by_knob = DynamicsParam::GateThreshold.change(-40.0);
+        assert_eq!(threshold.read(&view), Some(Value::Dynamics(by_knob)));
+        let change = DynamicsParam::GateThreshold.change(-33.0);
+        view.inputs[0].own.apply(change, 5.0, 0.0);
+        assert_eq!(threshold.read(&view), Some(Value::Dynamics(change)));
+        assert_eq!(
+            threshold.write(Value::Dynamics(change)),
+            Some(Action::InputDynamics { input: 0, change })
+        );
+        let other = DynamicsParam::GateRange.change(-33.0);
+        assert_eq!(threshold.write(Value::Dynamics(other)), None);
     }
 
     #[test]

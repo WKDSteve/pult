@@ -56,6 +56,11 @@
 //! pan = 0                      # optional, -1 left to 1 right
 //! gate = 0                     # optional, 0 (off) to 10: quiet below a level
 //! comp = 0                     # optional, 0 (off) to 10: more even, and louder
+//! gate_threshold_db = -40      # optional: single values of the gate beside its knob, also
+//!                              # gate_range_db, gate_attack_ms, gate_hold_ms, gate_release_ms;
+//!                              # what is not named stays where the knob has it
+//! comp_ratio = 4               # optional: the same for the compressor, also comp_threshold_db,
+//!                              # comp_attack_ms, comp_release_ms, comp_makeup_db
 //! mute = false                 # optional
 //! talkback = false             # optional: a talkback microphone, silent until `talk on`
 //! eq_on = true                 # optional: false switches the equalizer of the input off
@@ -133,6 +138,7 @@ use pult_core::duck::{DuckChange, DuckSettings};
 use pult_core::eq::BandChange;
 use pult_core::limiter::{DEFAULT_CEILING_DB, DEFAULT_LOOKAHEAD_MS, LimitSettings};
 use pult_core::multiband::MultibandSettings;
+use pult_core::own_values::{DynamicsParam, OwnDynamics};
 use pult_core::sidechain::{SidechainChange, SidechainSettings};
 use pult_core::strip::StripSettings;
 use pult_core::{Band, BandKind, EQ_BANDS, MAX_RAMP_MS};
@@ -318,6 +324,16 @@ struct InputEntry {
     gate: f32,
     #[serde(default)]
     comp: f32,
+    gate_threshold_db: Option<f32>,
+    gate_range_db: Option<f32>,
+    gate_attack_ms: Option<f32>,
+    gate_hold_ms: Option<f32>,
+    gate_release_ms: Option<f32>,
+    comp_threshold_db: Option<f32>,
+    comp_ratio: Option<f32>,
+    comp_attack_ms: Option<f32>,
+    comp_release_ms: Option<f32>,
+    comp_makeup_db: Option<f32>,
     #[serde(default)]
     mute: bool,
     #[serde(default)]
@@ -359,6 +375,24 @@ struct InputEntry {
 }
 
 impl InputEntry {
+    /// The own values of its gate and compressor, those it does not name where its knobs have
+    /// them; none when it names none.
+    fn own(&self, what: &str) -> Result<OwnDynamics, ProfileError> {
+        let named = [
+            (DynamicsParam::GateThreshold, self.gate_threshold_db),
+            (DynamicsParam::GateRange, self.gate_range_db),
+            (DynamicsParam::GateAttack, self.gate_attack_ms),
+            (DynamicsParam::GateHold, self.gate_hold_ms),
+            (DynamicsParam::GateRelease, self.gate_release_ms),
+            (DynamicsParam::CompThreshold, self.comp_threshold_db),
+            (DynamicsParam::CompRatio, self.comp_ratio),
+            (DynamicsParam::CompAttack, self.comp_attack_ms),
+            (DynamicsParam::CompRelease, self.comp_release_ms),
+            (DynamicsParam::CompMakeup, self.comp_makeup_db),
+        ];
+        own_values(what, named, self.gate, self.comp)
+    }
+
     /// Its de-esser, with both numbers checked.
     fn deess(&self, what: &str) -> Result<DeessSettings, ProfileError> {
         let neutral = DeessSettings::default();
@@ -567,6 +601,62 @@ fn scene_input(
     })
 }
 
+/// The own values `named` in the table `what`, over what the knobs `gate` and `comp` of that table
+/// say, each checked.
+fn own_values(
+    what: &str,
+    named: [(DynamicsParam, Option<f32>); 10],
+    gate: f32,
+    comp: f32,
+) -> Result<OwnDynamics, ProfileError> {
+    let mut own = OwnDynamics::default();
+    for (param, value) in named {
+        if let Some(value) = value {
+            let change = (param.change(value).checked())
+                .map_err(|why| ProfileError(format!("{what}: {why}")))?;
+            own.apply(change, gate, comp);
+        }
+    }
+    Ok(own)
+}
+
+/// The key of a single value of a gate or a compressor.
+fn own_key(param: DynamicsParam) -> &'static str {
+    match param {
+        DynamicsParam::GateThreshold => "gate_threshold_db",
+        DynamicsParam::GateRange => "gate_range_db",
+        DynamicsParam::GateAttack => "gate_attack_ms",
+        DynamicsParam::GateHold => "gate_hold_ms",
+        DynamicsParam::GateRelease => "gate_release_ms",
+        DynamicsParam::CompThreshold => "comp_threshold_db",
+        DynamicsParam::CompRatio => "comp_ratio",
+        DynamicsParam::CompAttack => "comp_attack_ms",
+        DynamicsParam::CompRelease => "comp_release_ms",
+        DynamicsParam::CompMakeup => "comp_makeup_db",
+    }
+}
+
+/// The lines of the own values of a gate and a compressor. All of one that has any, also those the
+/// knob would give: a file says them exactly then, whatever becomes of the knob.
+fn render_own(text: &mut String, own: &OwnDynamics) {
+    for param in DynamicsParam::all().filter(|param| own.has(param.is_gate())) {
+        let _ = writeln!(text, "{} = {}", own_key(param), own.read(param, 0.0, 0.0));
+    }
+}
+
+/// The own values of an input into its table; without any their keys go.
+fn set_own(table: &mut Table, input: &InputSpec) {
+    for param in DynamicsParam::all() {
+        let key = own_key(param);
+        if input.own.has(param.is_gate()) {
+            // One the file does not name yet is written, as in [`render_own`].
+            set_number_from(table, key, input.own.read(param, 0.0, 0.0), f32::NAN);
+        } else {
+            table.remove(key);
+        }
+    }
+}
+
 /// What a scene changes of the bands of a bus: each setting it names, with its band from 0.
 fn scene_bands(
     what: &str,
@@ -757,6 +847,7 @@ fn inputs(entries: Vec<InputEntry>, buses: &[BusSpec]) -> Result<Vec<InputSpec>,
             },
             None => pult_core::limiter::LimitSettings::INPUT.ceiling_db,
         };
+        let own = entry.own(&what)?;
         let duck = entry.duck(&what)?;
         let sidechain = entry.sidechain(&what)?;
         let deess = entry.deess(&what)?;
@@ -769,6 +860,7 @@ fn inputs(entries: Vec<InputEntry>, buses: &[BusSpec]) -> Result<Vec<InputSpec>,
             pan: entry.pan,
             gate: entry.gate,
             comp: entry.comp,
+            own,
             muted: entry.mute,
             recall_safe: entry.recall_safe,
             automix: entry.automix,
@@ -1244,6 +1336,7 @@ fn render_input(text: &mut String, spec: &RouteSpec, input: &InputSpec) {
             let _ = writeln!(text, "{key} = {amount}");
         }
     }
+    render_own(text, &input.own);
     let _ = writeln!(text, "mute = {}", input.muted);
     if input.automix {
         let _ = writeln!(text, "automix = true");
@@ -1644,6 +1737,7 @@ fn merged(existing: &str, spec: &RouteSpec) -> Option<String> {
         set_number(table, "pan", input.pan);
         set_number(table, "gate", input.gate);
         set_number(table, "comp", input.comp);
+        set_own(table, input);
         set_switch(table, "mute", input.muted);
         set_switch(table, "recall_safe", input.recall_safe);
         set_switch(table, "automix", input.automix);
@@ -1961,6 +2055,46 @@ mod tests {
         );
         assert!(text.contains("gate = 2.5\n") && text.contains("comp = 10\n"));
         assert_eq!(parse(&text), Ok(spec), "{text}");
+    }
+
+    #[test]
+    fn own_values_of_gate_and_compressor_survive_a_save_exactly() {
+        let old = "[[bus]]\nname = \"A1\"\ndevice = \"out\"\n\n# the microphone\n[[input]]\n\
+                   device = \"mic\"\nbuses = [\"A1\"]\ngate = 3 # a noisy room\n";
+        let plain = parse(old).expect("a profile without them");
+        assert_eq!(plain.inputs[0].own, OwnDynamics::default());
+        assert_eq!(merge(old, &plain), old, "nothing changed, nothing written");
+
+        let mut spec = plain.clone();
+        let own = &mut spec.inputs[0].own;
+        own.apply(DynamicsParam::GateThreshold.change(-33.3), 3.0, 0.0);
+        // The value a compressor starts with: own all the same, and on.
+        own.apply(DynamicsParam::CompRatio.change(3.0), 3.0, 0.0);
+        assert_eq!(parse(&render(&spec)).expect("written"), spec);
+        let saved = merge(old, &spec);
+        assert_eq!(parse(&saved).expect("saved"), spec, "{saved}");
+        assert!(saved.contains("# the microphone") && saved.contains("gate = 3 # a noisy room"));
+        assert_eq!(merge(&saved, &spec), saved);
+        assert_eq!(
+            merge(&saved, &plain),
+            old,
+            "the knob took over: the keys are gone"
+        );
+
+        // By hand one key is enough; the others are where the knob has them.
+        let by_hand = parse(&format!("{old}gate_hold_ms = 300\n")).expect("one key");
+        let gate = by_hand.inputs[0].own.gate.expect("own values");
+        assert_eq!(gate.hold_ms, 300.0);
+        assert_eq!(
+            gate.threshold_db,
+            pult_core::GateParams::simple(3.0).threshold_db
+        );
+        assert_eq!(by_hand.inputs[0].own.comp, None);
+        let why = parse(&format!("{old}comp_ratio = 0.5\n")).expect_err("out of range");
+        assert!(
+            why.to_string().contains("the compressor ratio must be"),
+            "{why}"
+        );
     }
 
     #[test]

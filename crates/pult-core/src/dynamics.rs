@@ -10,6 +10,8 @@
 //! Each has its single settings and a one-knob form ([`GateParams::simple`],
 //! [`CompressorParams::simple`]) that sets them all from one amount.
 
+use serde::{Deserialize, Serialize};
+
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::level::{AtomicF32, db_to_linear, within};
@@ -66,6 +68,11 @@ const GATE_ARRIVED: f32 = 4.605;
 /// Width of the bend around a compressor's threshold in dB.
 const KNEE_DB: f32 = 6.0;
 
+/// A gate or a compressor whose settings change moves no faster than this many milliseconds (99 %
+/// of the way) for twice that time: a value set while something plays must not click, however fast its attack is.
+/// What the sound itself does is as fast as the settings say.
+const EASE_MS: f32 = 20.0;
+
 /// Time a compressor's make-up gain takes to follow a new setting, in milliseconds.
 const MAKEUP_MS: f32 = 10.0;
 
@@ -79,6 +86,53 @@ const SILENCE_DB: f32 = -120.0;
 /// is smaller than the numbers around it can tell apart.
 pub(crate) fn pace(ms: f32, rate: f32) -> f64 {
     1.0 - (-1000.0 / (f64::from(ms.max(0.01)) * f64::from(rate))).exp()
+}
+
+/// Slows a gain down for twice [`EASE_MS`] after its settings changed while it ran.
+#[derive(Debug)]
+struct Ease {
+    frames: u32,
+    pace: f64,
+    /// Frames it still slows down.
+    left: u32,
+    /// Whether a callback ran since the start: before that, nothing can jump.
+    ran: bool,
+}
+
+impl Ease {
+    fn new(rate: f32) -> Self {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let frames = (2.0 * EASE_MS * rate / 1000.0) as u32;
+        Self {
+            frames,
+            pace: pace(EASE_MS / GATE_ARRIVED, rate),
+            left: 0,
+            ran: false,
+        }
+    }
+
+    fn start_over(&mut self) {
+        self.left = 0;
+        self.ran = false;
+    }
+
+    /// Notes a callback, and whether the settings are new in it.
+    fn begin(&mut self, changed: bool) {
+        if changed && self.ran {
+            self.left = self.frames;
+        }
+        self.ran = true;
+    }
+
+    /// The pace of the next frame, `wanted` being what the settings say.
+    #[inline]
+    fn slowed(&mut self, wanted: f64) -> f64 {
+        if self.left == 0 {
+            return wanted;
+        }
+        self.left -= 1;
+        wanted.min(self.pace)
+    }
 }
 
 /// The loudest sample of a frame; a NaN or an infinity counts as silence, so that it cannot
@@ -95,7 +149,8 @@ pub(crate) fn loudest(frame: &[f32]) -> f32 {
 }
 
 /// The settings of a gate.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct GateParams {
     /// The level in dB above which it opens.
     pub threshold_db: f32,
@@ -201,6 +256,16 @@ impl GateControls {
         self.switch(amount > 0.0);
     }
 
+    /// Sets it by its own values and switches it on, or without any by its one knob.
+    pub fn set_from(&self, amount: f32, own: Option<GateParams>) {
+        if let Some(own) = own {
+            self.set(own);
+            self.switch(true);
+        } else {
+            self.set_simple(amount);
+        }
+    }
+
     /// Switches the gate on or off; off, it opens and keeps its settings.
     pub fn switch(&self, on: bool) {
         self.on.store(on, Ordering::Release);
@@ -237,6 +302,7 @@ pub struct Gate {
     gain: f64,
     /// Started over, and no callback yet: the next one stands closed if the gate is on.
     fresh: bool,
+    ease: Ease,
 }
 
 impl Gate {
@@ -260,6 +326,7 @@ impl Gate {
             hold: 0,
             gain: 1.0,
             fresh: false,
+            ease: Ease::new(rate),
         };
         gate.configure(false, GateParams::default());
         gate
@@ -290,6 +357,7 @@ impl Gate {
         self.hold = 0;
         // Where it stands then depends on the settings, which the next callback reads.
         self.fresh = true;
+        self.ease.start_over();
     }
 
     /// How many dB it takes away now (0 when open or off; a floor of silence counts as 96).
@@ -341,6 +409,9 @@ impl Gate {
         let (on, params) = (controls.is_on(), controls.params());
         if on != self.on || params != self.params {
             self.configure(on, params);
+            self.ease.begin(true);
+        } else {
+            self.ease.begin(false);
         }
         if std::mem::take(&mut self.fresh) {
             self.gain = if self.on { self.floor } else { 1.0 };
@@ -378,7 +449,7 @@ impl Gate {
             } else {
                 self.release
             };
-            self.gain += (goal - self.gain) * pace;
+            self.gain += (goal - self.gain) * self.ease.slowed(pace);
             // Arrived, as far as anyone hears (120 dB down): stand there. In every frame, since
             // a long callback would otherwise reach numbers too small to compute fast.
             if (goal - self.gain).abs() < 1e-6 {
@@ -397,7 +468,8 @@ impl Gate {
 }
 
 /// The settings of a compressor.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct CompressorParams {
     /// The level in dB above which it turns down.
     pub threshold_db: f32,
@@ -515,6 +587,16 @@ impl CompressorControls {
         self.switch(amount > 0.0);
     }
 
+    /// Sets it by its own values and switches it on, or without any by its one knob.
+    pub fn set_from(&self, amount: f32, own: Option<CompressorParams>) {
+        if let Some(own) = own {
+            self.set(own);
+            self.switch(true);
+        } else {
+            self.set_simple(amount);
+        }
+    }
+
     /// Switches the compressor on or off; off, it lets go and keeps its settings.
     pub fn switch(&self, on: bool) {
         self.on.store(on, Ordering::Release);
@@ -545,6 +627,7 @@ pub struct Compressor {
     reduction_db: f64,
     /// Where its make-up gain stands, in dB.
     makeup_db: f64,
+    ease: Ease,
 }
 
 impl Compressor {
@@ -564,6 +647,7 @@ impl Compressor {
             makeup_pace: pace(MAKEUP_MS, rate),
             reduction_db: 0.0,
             makeup_db: 0.0,
+            ease: Ease::new(rate),
         };
         compressor.configure(false, CompressorParams::default());
         compressor
@@ -582,6 +666,7 @@ impl Compressor {
     /// Lets go at once: a ring that starts to play is not turned down for what played before.
     pub fn start_over(&mut self) {
         self.reduction_db = 0.0;
+        self.ease.start_over();
     }
 
     /// How many dB it takes away now, before its make-up gain.
@@ -623,6 +708,9 @@ impl Compressor {
         let (on, params) = (controls.is_on(), controls.params());
         if on != self.on || params != self.params {
             self.configure(on, params);
+            self.ease.begin(true);
+        } else {
+            self.ease.begin(false);
         }
         #[allow(clippy::float_cmp)] // Exactly: both are set to their goal when they arrive.
         let resting = self.reduction_db == 0.0 && self.makeup_db == self.makeup_goal_db;
@@ -653,7 +741,7 @@ impl Compressor {
             } else {
                 self.release
             };
-            self.reduction_db += (wanted - self.reduction_db) * pace;
+            self.reduction_db += (wanted - self.reduction_db) * self.ease.slowed(pace);
             self.makeup_db += (self.makeup_goal_db - self.makeup_db) * self.makeup_pace;
             let gain = gain_of(self.makeup_db - self.reduction_db);
             for sample in frame {
@@ -1109,6 +1197,52 @@ mod tests {
                 assert_time("release", rate, measured, release_ms);
             }
         }
+    }
+
+    #[test]
+    fn a_change_of_the_settings_moves_the_gain_gently_and_the_sound_as_fast_as_they_say() {
+        let quick = GateParams {
+            threshold_db: -20.0,
+            attack_ms: 0.1,
+            ..GateParams::default()
+        };
+        let (controls, mut gate) = gate(quick);
+        let mut data = steady(0.01, 100, 1);
+        gate.start_over();
+        gate.process(&controls, &mut data, 1);
+        assert_eq!(data[data.len() - 1], 0.0, "closed");
+        controls.set(GateParams {
+            threshold_db: -60.0,
+            ..quick
+        });
+        let mut opens = steady(0.01, 100, 1);
+        gate.process(&controls, &mut opens, 1);
+        assert_eq!(opens[opens.len() - 1], 0.01);
+        assert!(
+            largest_step(&opens) < 0.01 * 0.006,
+            "{}",
+            largest_step(&opens)
+        );
+
+        let quick = CompressorParams {
+            threshold_db: 0.0,
+            attack_ms: 0.1,
+            ..CompressorParams::default()
+        };
+        let (controls, mut compressor) = compressor(quick);
+        compressor.process(&controls, &mut steady(0.5, 100, 1), 1);
+        controls.set(CompressorParams {
+            threshold_db: -40.0,
+            ..quick
+        });
+        let mut down = steady(0.5, 100, 1);
+        compressor.process(&controls, &mut down, 1);
+        assert!(largest_step(&down) < 0.5 * 0.02, "{}", largest_step(&down));
+        // Once it has settled, the sound itself meets the attack as set.
+        compressor.process(&controls, &mut steady(0.001, 2000, 1), 1);
+        let mut loud = steady(0.5, 1, 1);
+        compressor.process(&controls, &mut loud, 1);
+        assert!(loud[24] < 0.1, "{}", loud[24]);
     }
 
     #[test]
