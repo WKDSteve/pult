@@ -682,7 +682,7 @@ impl Binding {
                 bus,
                 change: param.change(multiband_number(param, value)?),
             },
-            (Self::Bus(bus, BusParam::Record), Value::Switch(on)) => Action::BusRecord { bus, on },
+            (Self::Bus(bus, BusParam::Record), Value::Switch(on)) => Action::record(bus, on),
             (Self::Bus(bus, BusParam::Mix), Value::Mix(mode)) => Action::BusMix { bus, mode },
             (Self::Bus(bus, BusParam::Delay), Value::Delay(ms)) => Action::BusDelay { bus, ms },
             (Self::Bus(bus, BusParam::EqBand(band, param)), value) => {

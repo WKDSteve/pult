@@ -1,7 +1,8 @@
-//! Recording what a bus plays into a WAV file while the route runs.
+//! Recording what a bus plays into a WAV file while the route runs, or every input of it into a
+//! file of its own.
 //!
-//! The callback of the bus hands its output to a tape (`pult_core::tape`); a thread of the
-//! recording takes it from there and writes 24-bit WAV. A recording starts only when somebody
+//! The callback of the bus hands its output to a tape (`pult_core::tape`), or its inputs side by
+//! side (`pult_core::tracks`); a thread of the recording takes it from there and writes 24-bit WAV. A recording starts only when somebody
 //! asks for it, never overwrites a file, brings its header up to date all the time (so a file whose
 //! program died can still be read), goes on in a second file where a WAV file is full, and ends by
 //! itself, saying why, when the disk gets full or cannot be written.
@@ -17,7 +18,8 @@ use std::time::{Duration, Instant};
 
 use pult_core::Mixer;
 use pult_core::tape::{Piece, TapeReel, TapeSwitch, tape};
-use pult_core::view::{RecordingView, recorded};
+use pult_core::tracks::TracksDesk;
+use pult_core::view::{Rec, RecordingView, recorded};
 use pult_core::wav::{BYTES_24, HEADER_LEN, header_24, to_24};
 
 #[cfg(windows)]
@@ -37,6 +39,9 @@ const STOP_WAIT: Duration = Duration::from_millis(300);
 /// How many names are tried before a folder counts as full of recordings of the same second.
 const MOST_NAMES: u32 = 1000;
 
+/// The number of the one recording a tape of inputs has.
+const TRACKS_SESSION: u32 = 1;
+
 /// Seconds of sound the tape of a bus holds while its thread waits for the disk.
 const TAPE_S: usize = 4;
 
@@ -46,7 +51,9 @@ pub(crate) fn attach(mixer: &mut Mixer, channels: usize, rate: u32) -> Recorder 
     let samples = rate as usize * channels.max(2) * TAPE_S;
     let (tap, reel, switch) = tape(samples);
     mixer.set_tape(tap);
-    Recorder::new(switch, reel, rate)
+    let mut recorder = Recorder::new(switch, reel, rate);
+    recorder.tracks = Some(mixer.open_tracks());
+    recorder
 }
 
 impl Running {
@@ -61,16 +68,41 @@ impl Running {
         })
     }
 
-    /// Starts to record bus `bus` or ends that, and says into which file.
-    pub(crate) fn record_bus(&mut self, bus: usize, on: bool) -> Result<Vec<String>, String> {
+    /// Starts to record bus `bus` or ends that, and says into which files.
+    pub(crate) fn record_bus(&mut self, bus: usize, rec: Rec) -> Result<Vec<String>, String> {
         let (Some(recorder), Some(running)) = (self.recorders.get_mut(bus), self.buses.get(bus))
         else {
             return Err(format!("there is no bus {}", bus + 1));
         };
         let name = &running.name;
-        if on {
-            let path = recorder.start(name, self.spec.record_dir.as_deref())?;
-            return Ok(vec![format!("{name}: records into {}", path.display())]);
+        let dir = self.spec.record_dir.as_deref();
+        match rec {
+            Rec::Mix => {
+                let path = recorder.start(name, dir)?;
+                return Ok(vec![format!("{name}: records into {}", path.display())]);
+            }
+            Rec::Tracks => {
+                let routed = |input: &crate::RunningInput| {
+                    let mut routes = input.routes.iter();
+                    routes.any(|route| route.bus == bus && route.is_routed())
+                };
+                let inputs = self.inputs.iter().enumerate();
+                let inputs: Vec<(usize, &str)> = inputs
+                    .filter(|(_, input)| routed(input))
+                    .map(|(index, input)| (index, input.name.as_str()))
+                    .collect();
+                let paths = recorder.start_tracks(name, &inputs, dir)?;
+                let mut said = vec![format!(
+                    "{name}: records {} into a file of its own each",
+                    match inputs.len() {
+                        1 => "1 input".to_owned(),
+                        count => format!("{count} inputs"),
+                    }
+                )];
+                said.extend(paths.iter().map(|path| path.display().to_string()));
+                return Ok(said);
+            }
+            Rec::Off => {}
         }
         let Some(progress) = recorder.stop() else {
             return Err(format!("{name} is not recorded"));
@@ -142,8 +174,10 @@ struct Told {
     missing: AtomicU64,
     /// The user or the route ends it.
     stopping: AtomicBool,
-    /// The file that is written now.
+    /// The file that is written now, the first of them when there are several.
     path: Mutex<PathBuf>,
+    /// How many files are written beside that one.
+    more: usize,
 }
 
 impl Told {
@@ -164,15 +198,21 @@ pub(crate) struct Progress {
     pub(crate) seconds: f64,
     /// Seconds that were missing and are silence in it.
     pub(crate) missing_s: f64,
-    /// The file that is written now.
+    /// The file that is written now, the first of them when there are several.
     pub(crate) path: PathBuf,
+    /// How many files are written beside that one.
+    pub(crate) more: usize,
 }
 
 impl Progress {
     /// The name of its file. The folder stays out of what is shown: it goes to other devices too.
     fn file(&self) -> String {
         let file = self.path.file_name().unwrap_or_default();
-        file.to_string_lossy().into_owned()
+        let file = file.to_string_lossy();
+        match self.more {
+            0 => file.into_owned(),
+            more => format!("{file} and {more} more"),
+        }
     }
 
     /// Its length and its file, and what is missing in it.
@@ -199,6 +239,10 @@ pub(crate) struct Recorder {
     switch: TapeSwitch,
     /// Here while nothing is recorded, else with the thread.
     reel: Option<TapeReel>,
+    /// Where the inputs of the bus are taken apart; a recording without a bus has none.
+    tracks: Option<TracksDesk>,
+    /// Ends the recording of the inputs that runs.
+    tracks_switch: Option<TapeSwitch>,
     writing: Option<Writing>,
     told: Arc<Told>,
     rate: u32,
@@ -211,6 +255,8 @@ impl Recorder {
         Self {
             switch,
             reel: Some(reel),
+            tracks: None,
+            tracks_switch: None,
             writing: None,
             told: Arc::default(),
             rate,
@@ -237,12 +283,70 @@ impl Recorder {
             seconds: seconds(&self.told.frames),
             missing_s: seconds(&self.told.missing),
             path: self.told.path(),
+            more: self.told.more,
         }
     }
 
     /// Starts to record the bus `name` into a new file in `dir`, or, without one, in the folder
     /// `pult` of the user's music.
     pub(crate) fn start(&mut self, name: &str, dir: Option<&str>) -> Result<PathBuf, String> {
+        let dir = self.ready(name, dir)?;
+        let stem = format!("{} {}", file_name_of(name), system::local_time().stamp());
+        let take = Take::new(&dir, stem, self.rate, None)?;
+        let path = take.path.clone();
+        let Some(reel) = self.reel.take() else {
+            return Err("the recorder of this bus is gone; start the route again".to_owned());
+        };
+        let session = self.switch.start();
+        self.write(reel, session, vec![take], dir)?;
+        Ok(path)
+    }
+
+    /// Starts to record `inputs` of the bus `name` (index and name) into a new file each. They
+    /// begin and end together and are equally long.
+    pub(crate) fn start_tracks(
+        &mut self,
+        name: &str,
+        inputs: &[(usize, &str)],
+        dir: Option<&str>,
+    ) -> Result<Vec<PathBuf>, String> {
+        if inputs.is_empty() {
+            return Err(format!("no input is routed to {name}"));
+        }
+        let dir = self.ready(name, dir)?;
+        let Some(desk) = &mut self.tracks else {
+            return Err(format!("the inputs of {name} cannot be recorded apart"));
+        };
+        let indices: Vec<usize> = inputs.iter().map(|(index, _)| *index).collect();
+        let (reel, switch, channels) = desk
+            .start(&indices, self.rate as usize * TAPE_S)
+            .map_err(|why| format!("{name}: {why}"))?;
+        let stem = format!("{} {}", file_name_of(name), system::local_time().stamp());
+        let mut takes: Vec<Take> = Vec::with_capacity(inputs.len());
+        let mut at = 0;
+        for ((_, input), channels) in inputs.iter().zip(channels) {
+            let stem = format!("{stem} {}", file_name_of(input));
+            match Take::new(&dir, stem, self.rate, Some((at, channels))) {
+                Ok(take) => takes.push(take),
+                Err(why) => {
+                    // All of them or none: these are empty, and this recording's own.
+                    switch.stop();
+                    for take in takes {
+                        let _ = take.close();
+                    }
+                    return Err(why);
+                }
+            }
+            at += channels;
+        }
+        let paths = takes.iter().map(|take| take.path.clone()).collect();
+        self.tracks_switch = Some(switch);
+        self.write(reel, TRACKS_SESSION, takes, dir)?;
+        Ok(paths)
+    }
+
+    /// Checks that a recording can start now and says in which folder.
+    fn ready(&mut self, name: &str, dir: Option<&str>) -> Result<PathBuf, String> {
         if self.is_recording() {
             return Err(format!(
                 "{name} is recorded already, into {}",
@@ -262,22 +366,29 @@ impl Recorder {
                 gigabytes(self.limits.start_free)
             ));
         }
-        let stem = format!("{} {}", file_name_of(name), system::local_time().stamp());
-        let (file, path) = new_file(&dir, &stem)?;
-        let Some(reel) = self.reel.take() else {
-            return Err("the recorder of this bus is gone; start the route again".to_owned());
-        };
+        Ok(dir)
+    }
+
+    /// Starts the thread that writes recording `session` from `reel` into `takes`.
+    fn write(
+        &mut self,
+        reel: TapeReel,
+        session: u32,
+        takes: Vec<Take>,
+        dir: PathBuf,
+    ) -> Result<(), String> {
         let told = Arc::new(Told {
-            path: Mutex::new(path.clone()),
+            path: Mutex::new(takes[0].path.clone()),
+            more: takes.len() - 1,
             ..Told::default()
         });
         let scribe = Scribe {
             reel,
-            session: self.switch.start(),
-            take: Take::new(file, path.clone(), self.rate),
+            session,
+            takes,
+            width: 0,
             on: false,
             dir,
-            stem,
             part: 1,
             limits: self.limits,
             told: Arc::clone(&told),
@@ -290,12 +401,19 @@ impl Recorder {
         match spawned {
             Ok(thread) => {
                 self.writing = Some(thread);
-                Ok(path)
+                Ok(())
             }
             Err(err) => {
-                self.switch.stop();
+                self.switch_off();
                 Err(format!("no thread to record with: {err}"))
             }
+        }
+    }
+
+    fn switch_off(&mut self) {
+        self.switch.stop();
+        if let Some(switch) = self.tracks_switch.take() {
+            switch.stop();
         }
     }
 
@@ -304,7 +422,7 @@ impl Recorder {
     pub(crate) fn stop(&mut self) -> Option<Progress> {
         let progress = self.progress()?;
         self.told.stopping.store(true, Ordering::Relaxed);
-        self.switch.stop();
+        self.switch_off();
         Some(progress)
     }
 
@@ -320,10 +438,11 @@ impl Recorder {
     pub(crate) fn finish(&mut self) -> Option<String> {
         let writing = self.writing.take()?;
         self.told.stopping.store(true, Ordering::Relaxed);
-        self.switch.stop();
+        self.switch_off();
         match writing.join() {
             Ok((reel, why)) => {
-                self.reel = Some(reel);
+                // The tape of the inputs is made anew every time; that of the bus stays.
+                self.reel.get_or_insert(reel);
                 why
             }
             Err(_) => Some("its thread failed".to_owned()),
@@ -342,21 +461,56 @@ impl Drop for Recorder {
 struct Take {
     file: File,
     path: PathBuf,
+    /// What the names of its parts begin with.
+    stem: String,
     rate: u32,
+    /// Its first channel in what is on the tape.
+    at: usize,
     channels: usize,
+    /// It holds all that is on the tape, however many channels that has.
+    whole: bool,
     /// Bytes of sound in it.
     data: u64,
 }
 
 impl Take {
-    fn new(file: File, path: PathBuf, rate: u32) -> Self {
-        Self {
+    /// A new file for the channels `(first, count)` of the tape, or for all of them.
+    fn new(
+        dir: &Path,
+        stem: String,
+        rate: u32,
+        channels: Option<(usize, usize)>,
+    ) -> Result<Self, String> {
+        let (file, path) = new_file(dir, &stem)?;
+        let (at, count) = channels.unwrap_or_default();
+        Ok(Self {
             file,
             path,
+            stem,
             rate,
-            channels: 0,
+            at,
+            channels: count,
+            whole: channels.is_none(),
             data: 0,
+        })
+    }
+
+    fn frame_len(&self) -> u64 {
+        (self.channels * BYTES_24).max(1) as u64
+    }
+
+    fn frames(&self) -> u64 {
+        self.data / self.frame_len()
+    }
+
+    /// Lets go of everything behind `frames`.
+    fn cut(&mut self, frames: u64) -> std::io::Result<()> {
+        let data = frames * self.frame_len();
+        if data < self.data {
+            self.file.set_len(HEADER_LEN as u64 + data)?;
+            self.data = data;
         }
+        Ok(())
     }
 
     /// Writes the header for what is in the file now and goes back to its end.
@@ -396,12 +550,13 @@ impl Take {
 struct Scribe {
     reel: TapeReel,
     session: u32,
-    take: Take,
+    /// Its files, never none. They are equally long at any time.
+    takes: Vec<Take>,
+    /// Channels per frame on the tape; 0 before the first.
+    width: usize,
     /// The tape is inside this recording.
     on: bool,
     dir: PathBuf,
-    /// What the names of its files begin with.
-    stem: String,
     part: u32,
     limits: Limits,
     told: Arc<Told>,
@@ -411,10 +566,14 @@ struct Scribe {
 
 impl Scribe {
     fn run(mut self) -> (TapeReel, Option<String>) {
-        let why = self.write_all().err();
-        let closed = self.take.close();
-        // A file that cannot be written has said so already.
-        let why = why.or_else(|| closed.err().map(|err| format!("closing the file: {err}")));
+        let mut why = self.write_all().err();
+        // A disk that failed may have stopped between two files.
+        let shortest = self.takes.iter().map(Take::frames).min().unwrap_or(0);
+        for mut take in self.takes {
+            let closed = take.cut(shortest).and_then(|()| take.close());
+            // A file that cannot be written has said so already.
+            why = why.or_else(|| closed.err().map(|err| format!("closing the file: {err}")));
+        }
         (self.reel, why)
     }
 
@@ -432,8 +591,14 @@ impl Scribe {
                             self.begin(channels)?;
                         }
                     }
-                    Piece::Sound if self.on => self.sound(&block)?,
-                    Piece::Gap { frames } if self.on => self.silence(frames)?,
+                    Piece::Sound if self.on => {
+                        let frames = block.len() / self.width.max(1);
+                        self.put(Some(&block), frames as u64)?;
+                    }
+                    Piece::Gap { frames } if self.on => {
+                        self.put(None, frames)?;
+                        self.told.missing.fetch_add(frames, Ordering::Relaxed);
+                    }
                     Piece::Stop if self.on => return Ok(()),
                     Piece::Sound | Piece::Gap { .. } | Piece::Stop => {}
                 }
@@ -442,8 +607,8 @@ impl Scribe {
                     space_at = Instant::now();
                 }
             }
-            if header_at.elapsed() >= HEADER_EVERY && self.take.channels > 0 {
-                self.take.header().map_err(|err| failed(&err))?;
+            if header_at.elapsed() >= HEADER_EVERY && self.width > 0 {
+                self.headers()?;
                 header_at = Instant::now();
             }
             if space_at.elapsed() >= self.limits.space_every {
@@ -475,75 +640,96 @@ impl Scribe {
         Ok(())
     }
 
-    /// The sound comes with `channels` from here on: in the file there is, or in the next one
-    /// when that has another count.
-    fn begin(&mut self, channels: usize) -> Result<(), String> {
-        if self.take.channels == channels {
-            return Ok(());
+    fn headers(&mut self) -> Result<(), String> {
+        for take in &mut self.takes {
+            take.header().map_err(|err| failed(&err))?;
         }
-        if self.take.channels != 0 {
-            self.next_file()?;
-        }
-        self.take.channels = channels;
-        self.take.header().map_err(|err| failed(&err))
-    }
-
-    /// Closes the file and goes on in a new one.
-    fn next_file(&mut self) -> Result<(), String> {
-        self.part += 1;
-        let (file, path) = new_file(&self.dir, &format!("{} part {}", self.stem, self.part))?;
-        self.told.now_in(path.clone());
-        let (channels, rate) = (self.take.channels, self.take.rate);
-        let full = std::mem::replace(&mut self.take, Take::new(file, path, rate));
-        full.close().map_err(|err| failed(&err))?;
-        self.take.channels = channels;
-        self.take.header().map_err(|err| failed(&err))
-    }
-
-    fn sound(&mut self, samples: &[f32]) -> Result<(), String> {
-        let mut bytes = std::mem::take(&mut self.bytes);
-        bytes.clear();
-        for &sample in samples {
-            bytes.extend_from_slice(&to_24(sample));
-        }
-        let written = self.bytes_out(&bytes);
-        self.bytes = bytes;
-        written
-    }
-
-    fn silence(&mut self, frames: u64) -> Result<(), String> {
-        const CHUNK: u64 = 4096;
-        let frame = self.frame_len();
-        let zeros = vec![0; usize::try_from(CHUNK.min(frames) * frame).unwrap_or(0)];
-        let mut left = frames;
-        while left > 0 {
-            let now = left.min(CHUNK);
-            let len = usize::try_from(now * frame).unwrap_or(0);
-            self.bytes_out(&zeros[..len])?;
-            left -= now;
-        }
-        self.told.missing.fetch_add(frames, Ordering::Relaxed);
         Ok(())
     }
 
-    fn frame_len(&self) -> u64 {
-        (self.take.channels * BYTES_24).max(1) as u64
+    /// The sound comes with `channels` from here on: in the files there are, or in the next ones
+    /// when they have another count.
+    fn begin(&mut self, channels: usize) -> Result<(), String> {
+        if self.width == channels {
+            return Ok(());
+        }
+        if self.width != 0 {
+            self.next_files()?;
+        }
+        self.width = channels;
+        for take in self.takes.iter_mut().filter(|take| take.whole) {
+            take.channels = channels;
+        }
+        self.headers()
     }
 
-    /// Writes whole frames, into the next file where this one is full.
-    fn bytes_out(&mut self, mut bytes: &[u8]) -> Result<(), String> {
-        let frame = self.frame_len();
-        while !bytes.is_empty() {
-            let room = self.limits.most_data.saturating_sub(self.take.data) / frame * frame;
+    /// Closes the files and goes on in new ones, all at the same place.
+    fn next_files(&mut self) -> Result<(), String> {
+        self.part += 1;
+        // All the new ones before an old one goes: they stay equally long when this fails.
+        let mut next = Vec::with_capacity(self.takes.len());
+        for take in &self.takes {
+            let stem = format!("{} part {}", take.stem, self.part);
+            match new_file(&self.dir, &stem) {
+                Ok((file, path)) => next.push(Take {
+                    file,
+                    path,
+                    stem: take.stem.clone(),
+                    data: 0,
+                    ..*take
+                }),
+                Err(why) => {
+                    for empty in next {
+                        let _ = empty.close();
+                    }
+                    return Err(why);
+                }
+            }
+        }
+        self.told.now_in(next[0].path.clone());
+        let mut closed = Ok(());
+        for full in std::mem::replace(&mut self.takes, next) {
+            closed = closed.and(full.close());
+        }
+        closed.map_err(|err| failed(&err))?;
+        self.headers()
+    }
+
+    /// Writes `frames` whole frames, silence without a `block`: every file its channels, and all go
+    /// on in the next ones where one is full.
+    fn put(&mut self, block: Option<&[f32]>, frames: u64) -> Result<(), String> {
+        /// Silence is written in pieces of this many frames.
+        const CHUNK: u64 = 4096;
+        let mut done = 0;
+        while done < frames {
+            let most = self.limits.most_data;
+            let room = |take: &Take| most.saturating_sub(take.data) / take.frame_len();
+            let room = self.takes.iter().map(room).min().unwrap_or(0);
             if room == 0 {
-                self.next_file()?;
+                self.next_files()?;
                 continue;
             }
-            let now = usize::try_from(room).unwrap_or(usize::MAX).min(bytes.len());
-            self.take.write(&bytes[..now]).map_err(|err| failed(&err))?;
-            let frames = now as u64 / frame;
-            self.told.frames.fetch_add(frames, Ordering::Relaxed);
-            bytes = &bytes[now..];
+            let mut now = room.min(frames - done);
+            if block.is_none() {
+                now = now.min(CHUNK);
+            }
+            for take in &mut self.takes {
+                self.bytes.clear();
+                if let Some(block) = block {
+                    #[allow(clippy::cast_possible_truncation)] // Both are inside the block.
+                    let (from, count) = (done as usize, now as usize);
+                    let rows = block.chunks_exact(self.width).skip(from).take(count);
+                    for sample in rows.flat_map(|row| &row[take.at..take.at + take.channels]) {
+                        self.bytes.extend_from_slice(&to_24(*sample));
+                    }
+                } else {
+                    let len = usize::try_from(now * take.frame_len()).unwrap_or(0);
+                    self.bytes.resize(len, 0);
+                }
+                take.write(&self.bytes).map_err(|err| failed(&err))?;
+            }
+            self.told.frames.fetch_add(now, Ordering::Relaxed);
+            done += now;
         }
         Ok(())
     }
@@ -788,17 +974,17 @@ mod tests {
         let mut frame = 0;
         play(&mut offline, 20, &mut frame);
         assert!(offline.running().recording(0).is_none());
-        let said = offline.running().record_bus(0, true).expect("starts");
+        let said = offline.running().record_bus(0, Rec::Mix).expect("starts");
         assert!(said[0].contains(dir.text()), "{said:?}");
         let heard = play(&mut offline, 100, &mut frame);
         let running = offline.running();
         assert!(running.recording(0).is_some());
-        let twice = running.record_bus(0, true).unwrap_err();
+        let twice = running.record_bus(0, Rec::Mix).unwrap_err();
         assert!(twice.contains("recorded already"), "{twice}");
-        let said = running.record_bus(0, false).expect("ends");
+        let said = running.record_bus(0, Rec::Off).expect("ends");
         assert!(said[0].contains("recorded in A1 20"), "{said:?}");
         assert!(running.recording(0).is_none());
-        assert!(running.record_bus(0, false).is_err());
+        assert!(running.record_bus(0, Rec::Off).is_err());
         play(&mut offline, 20, &mut frame);
         offline.running().end_recordings();
 
@@ -814,6 +1000,254 @@ mod tests {
         }
     }
 
+    /// Two inputs on a bus, one of them quiet and the other to one side, and a third that is not
+    /// routed to it; recording into `dir`.
+    fn band(dir: &Folder) -> Offline {
+        let text = format!(
+            "record_dir = '{}'\n[[bus]]\nname = \"A1\"\ndevice = \"out\"\ngain_db = -20\n\
+             [[bus]]\nname = \"B1\"\ndevice = \"other\"\n\
+             [[input]]\ndevice = \"Mic: one\"\nbuses = [\"A1\"]\ngain_db = -40\n\
+             [[input]]\ndevice = \"unused\"\nbuses = [\"B1\"]\n\
+             [[input]]\ndevice = \"Guitar\"\nbuses = [\"A1\"]\npan = -1\n",
+            dir.text()
+        );
+        let spec = profile::parse(&text).expect("the profile is valid");
+        let mut offline = Offline::new(&spec, RATE, 2).expect("the route builds");
+        offline.running().recorders[0].limits = limits();
+        offline
+    }
+
+    /// Plays `periods` callbacks: the same ramp on every input, and nothing on those that are gone.
+    fn play_band(offline: &mut Offline, periods: usize, frame: &mut u32, gone: &[usize]) {
+        for _ in 0..periods {
+            let mut feed = Vec::with_capacity(PERIOD * 2);
+            for _ in 0..PERIOD {
+                *frame += 1;
+                #[allow(clippy::cast_precision_loss)]
+                let left = 0.1 + (*frame % 4_000) as f32 / 10_000.0;
+                feed.extend([left, -left / 3.0]);
+            }
+            let feeds: Vec<&[f32]> = (0..3)
+                .map(|input| {
+                    if gone.contains(&input) {
+                        &[]
+                    } else {
+                        &feed[..]
+                    }
+                })
+                .collect();
+            offline.process(&feeds, PERIOD);
+        }
+    }
+
+    #[test]
+    fn every_input_of_a_bus_has_its_own_file_and_they_fit_on_top_of_each_other() {
+        let dir = Folder::new();
+        let mut offline = band(&dir);
+        let mut frame = 0;
+        play_band(&mut offline, 200, &mut frame, &[]);
+        let said = offline
+            .running()
+            .record_bus(0, Rec::Tracks)
+            .expect("starts");
+        assert!(said[0].contains("records 2 inputs"), "{said:?}");
+        assert_eq!(said.len(), 3, "{said:?}");
+        play_band(&mut offline, 100, &mut frame, &[]);
+        let view = offline.running().recording(0).expect("it records");
+        assert!(view.file.contains("Mic_ one.wav and 1 more"), "{view:?}");
+        // The guitar goes for a second and comes back.
+        play_band(&mut offline, 100, &mut frame, &[2]);
+        play_band(&mut offline, 300, &mut frame, &[]);
+        offline.running().record_bus(0, Rec::Off).expect("ends");
+        play_band(&mut offline, 20, &mut frame, &[]);
+        offline.running().end_recordings();
+
+        let names = dir.names();
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert!(names[0].ends_with(" Guitar.wav"), "{names:?}");
+        assert!(names[1].ends_with(" Mic_ one.wav"), "{names:?}");
+        let (guitar, mic) = (dir.wav(&names[0]), dir.wav(&names[1]));
+        for wav in [&guitar, &mic] {
+            assert_eq!((wav.sample_rate, wav.channels), (RATE, 2));
+            assert_eq!(wav.samples.len(), 500 * PERIOD * 2);
+        }
+        // Before the outage both hold the same sound at the same place, with fader and pan of
+        // neither the input nor the bus in it.
+        let before = 100 * PERIOD * 2;
+        assert_eq!(guitar.samples[..before], mic.samples[..before]);
+        let loudest = |wav: &Wav, from: usize, to: usize| {
+            let part = wav.samples[from * PERIOD * 2..to * PERIOD * 2].iter();
+            part.fold(0.0_f32, |most, sample| most.max(sample.abs()))
+        };
+        // The ramp goes up to 0.5; where it falls back the filter of the resampler swings over.
+        let most = loudest(&mic, 0, 100);
+        assert!((0.48..0.6).contains(&most), "{most}");
+        assert!(loudest(&guitar, 150, 200) < 1e-6, "gone");
+        assert!(loudest(&mic, 150, 200) > 0.4, "it plays on");
+        assert!(loudest(&guitar, 400, 500) > 0.4, "it is back");
+        // And both can start anew, as the one or the other.
+        offline.running().record_bus(0, Rec::Mix).expect("starts");
+        play_band(&mut offline, 10, &mut frame, &[]);
+        offline.running().record_bus(0, Rec::Off).expect("ends");
+        play_band(&mut offline, 1, &mut frame, &[]);
+        offline
+            .running()
+            .record_bus(0, Rec::Tracks)
+            .expect("starts");
+        play_band(&mut offline, 10, &mut frame, &[]);
+        let twice = offline.running().record_bus(0, Rec::Mix).unwrap_err();
+        assert!(twice.contains("recorded already"), "{twice}");
+        drop(offline);
+        let lengths = dir
+            .names()
+            .into_iter()
+            .map(|name| dir.wav(&name).samples.len());
+        let mut lengths: Vec<usize> = lengths.collect();
+        lengths.sort_unstable();
+        let short = 10 * PERIOD * 2;
+        assert_eq!(lengths, [short, short, short, 50 * short, 50 * short]);
+    }
+
+    #[test]
+    fn a_muted_input_is_silent_on_its_track_and_one_that_is_soloed_away_is_not() {
+        let dir = Folder::new();
+        let mut offline = band(&dir);
+        let mut frame = 0;
+        let mute = |offline: &mut Offline, muted| {
+            let controls = &offline.running().inputs[0].controls;
+            controls.muted.store(muted, Ordering::Relaxed);
+        };
+        let solo = &offline.running().inputs[2].controls;
+        solo.soloed_out.store(true, Ordering::Relaxed);
+        play_band(&mut offline, 200, &mut frame, &[]);
+        offline
+            .running()
+            .record_bus(0, Rec::Tracks)
+            .expect("starts");
+        mute(&mut offline, true);
+        play_band(&mut offline, 10, &mut frame, &[]);
+        mute(&mut offline, false);
+        play_band(&mut offline, 10, &mut frame, &[]);
+        drop(offline);
+        let names = dir.names();
+        let (guitar, mic) = (dir.wav(&names[0]), dir.wav(&names[1]));
+        let period = PERIOD * 2;
+        assert!(mic.samples[period..10 * period].iter().all(|s| *s == 0.0));
+        assert_eq!(mic.samples[11 * period..], guitar.samples[11 * period..]);
+        assert!(guitar.samples[..period].iter().any(|s| *s > 0.05));
+    }
+
+    #[test]
+    fn a_bus_without_inputs_or_without_a_device_starts_no_tracks() {
+        let dir = Folder::new();
+        let mut offline = band(&dir);
+        let route = |offline: &mut Offline, input: usize| {
+            let route = &offline.running().inputs[input].routes[0];
+            route.routed.store(false, Ordering::Release);
+        };
+        // Nobody calls back: so many wait, and no more.
+        let mut why = None;
+        for _ in 0..20 {
+            let running = offline.running();
+            if let Err(err) = running.record_bus(0, Rec::Tracks) {
+                why = Some(err);
+                break;
+            }
+            running.end_recordings();
+        }
+        assert!(why.is_some_and(|why| why.contains("A1: the bus has no device")));
+        route(&mut offline, 0);
+        route(&mut offline, 2);
+        let why = offline.running().record_bus(0, Rec::Tracks).unwrap_err();
+        assert!(why.contains("no input is routed to A1"), "{why}");
+        assert_eq!(dir.names(), [""; 0]);
+    }
+
+    /// Two tracks, a stereo and a mono one, written with room for `most_data` in a file.
+    fn two_tracks(dir: &Folder, most_data: u64) -> (pult_core::tape::TapeTap, TapeSwitch, Scribe) {
+        let (tap, reel, mut switch) = tape(100_000);
+        let take = |name: &str, at, channels| {
+            Take::new(&dir.0, name.to_owned(), RATE, Some((at, channels))).expect("a file")
+        };
+        let scribe = Scribe {
+            reel,
+            session: switch.start(),
+            takes: vec![take("a", 0, 2), take("b", 2, 1)],
+            width: 0,
+            on: false,
+            dir: dir.0.clone(),
+            part: 1,
+            limits: Limits {
+                most_data,
+                ..limits()
+            },
+            told: Arc::default(),
+            bytes: Vec::new(),
+        };
+        (tap, switch, scribe)
+    }
+
+    #[test]
+    fn full_tracks_go_on_together_and_a_gap_is_in_all_of_them() {
+        let dir = Folder::new();
+        // 100 frames of the stereo track; the mono one has room for more, but goes on with it.
+        let (mut tap, switch, scribe) = two_tracks(&dir, 600);
+        let sound: Vec<f32> = (0..240_u16).map(|i| f32::from(i) / 256.0).collect();
+        tap.feed(&sound, 3);
+        tap.feed_nothing(50, 3);
+        tap.feed(&sound[..30], 3);
+        switch.stop();
+        tap.feed(&[], 3);
+        assert_eq!(scribe.run().1, None);
+        let names = ["a part 2.wav", "a.wav", "b part 2.wav", "b.wav"];
+        assert_eq!(dir.names(), names);
+        let read = |names: [&str; 2]| -> Vec<f32> {
+            let parts = names.map(|name| dir.wav(name).samples);
+            parts.concat()
+        };
+        assert_eq!(dir.wav("a.wav").samples.len(), 200);
+        assert_eq!(dir.wav("b.wav").samples.len(), 100);
+        let (stereo, mono) = (read([names[1], names[0]]), read([names[3], names[2]]));
+        let mut frames: Vec<f32> = sound.clone();
+        frames.extend([0.0; 150]);
+        frames.extend(&sound[..30]);
+        let left: Vec<f32> = frames.chunks(3).flat_map(|f| [f[0], f[1]]).collect();
+        assert_eq!(stereo, left);
+        let right: Vec<f32> = frames.chunks(3).map(|f| f[2]).collect();
+        assert_eq!(mono, right);
+    }
+
+    #[test]
+    fn tracks_stay_equally_long_and_whole_when_the_disk_fails() {
+        // The next files cannot be made: what is there stays.
+        let dir = Folder::new();
+        let (mut tap, _switch, mut scribe) = two_tracks(&dir, 600);
+        scribe.dir = dir.0.join("gone");
+        tap.feed(&[0.5; 600], 3);
+        let why = scribe.run().1.expect("a reason");
+        assert!(why.contains("cannot be made"), "{why}");
+        assert_eq!(dir.wav("a.wav").samples, [0.5; 200]);
+        assert_eq!(dir.wav("b.wav").samples, [0.5; 100]);
+
+        // One of two files cannot be written any more: the other is cut to its length.
+        let dir = Folder::new();
+        let (mut tap, _switch, mut scribe) = two_tracks(&dir, 1 << 20);
+        tap.feed(&[0.5; 30], 3);
+        let mut block = Vec::new();
+        while let Some(piece) = scribe.reel.next(&mut block) {
+            match piece {
+                Piece::Start { channels, .. } => scribe.begin(channels).expect("begins"),
+                _ => scribe.put(Some(&block), 10).expect("writes"),
+            }
+        }
+        scribe.on = true;
+        scribe.takes[1].file = File::open(dir.0.join("b.wav")).expect("opens to read");
+        tap.feed(&[0.5; 30], 3);
+        let why = scribe.run().1.expect("a reason");
+        assert!(why.contains("cannot be written"), "{why}");
+        assert_eq!(dir.wav("a.wav").samples, [0.5; 20]);
+    }
+
     #[test]
     fn a_second_recording_of_the_bus_has_its_own_file_and_only_its_own_sound() {
         let dir = Folder::new();
@@ -821,9 +1255,9 @@ mod tests {
         let mut frame = 0;
         let mut heard = Vec::new();
         for periods in [30, 50] {
-            offline.running().record_bus(0, true).expect("starts");
+            offline.running().record_bus(0, Rec::Mix).expect("starts");
             heard.push(play(&mut offline, periods, &mut frame).len());
-            offline.running().record_bus(0, false).expect("ends");
+            offline.running().record_bus(0, Rec::Off).expect("ends");
             play(&mut offline, 10, &mut frame);
         }
         offline.running().end_recordings();
@@ -857,7 +1291,7 @@ mod tests {
     fn a_route_that_goes_closes_its_recording() {
         let dir = Folder::new();
         let mut offline = bus(&dir);
-        offline.running().record_bus(0, true).expect("starts");
+        offline.running().record_bus(0, Rec::Mix).expect("starts");
         let heard = play(&mut offline, 40, &mut 0);
         drop(offline);
         assert_eq!(dir.wav(&dir.names()[0]).samples.len(), heard.len());
@@ -954,11 +1388,20 @@ mod tests {
         let scribe = Scribe {
             reel,
             session,
-            // Opened to read only: every write fails.
-            take: Take::new(File::open(&path).expect("opens"), path, RATE),
+            takes: vec![Take {
+                // Opened to read only: every write fails.
+                file: File::open(&path).expect("opens"),
+                path,
+                stem: "locked".to_owned(),
+                rate: RATE,
+                at: 0,
+                channels: 0,
+                whole: true,
+                data: 0,
+            }],
+            width: 0,
             on: false,
             dir: dir.0.clone(),
-            stem: "locked".to_owned(),
             part: 1,
             limits: limits(),
             told: Arc::default(),
@@ -1006,15 +1449,14 @@ mod tests {
         let session = recorder.switch.start();
         tap.feed(&[0.5; 200], 2);
         tap.feed(&[0.5; 100], 2);
-        let (file, path) = new_file(&dir.0, "slow").expect("a file");
         let told = Arc::new(Told::default());
         let scribe = Scribe {
             reel: recorder.reel.take().expect("the reel"),
             session,
-            take: Take::new(file, path, RATE),
+            takes: vec![Take::new(&dir.0, "slow".to_owned(), RATE, None).expect("a file")],
+            width: 0,
             on: false,
             dir: dir.0.clone(),
-            stem: "slow".to_owned(),
             part: 1,
             limits: limits(),
             told: Arc::clone(&told),

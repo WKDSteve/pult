@@ -312,6 +312,22 @@ mod tests {
     }
 
     #[test]
+    fn a_callback_allocates_and_frees_nothing() {
+        let (mut door, mut desk) = tracks(vec![2]);
+        let runs: Vec<_> = (0..WAITING).map(|_| desk.start(&[0], 8)).collect();
+        assert_no_alloc::assert_no_alloc(|| {
+            for muted in [false, true, false] {
+                door.begin(4);
+                door.take(0, 0, &[0.5; 8], muted);
+                door.end(4);
+            }
+            door.begin(ROOM * 2);
+            door.end(ROOM * 2);
+        });
+        assert!(runs.iter().all(Result::is_ok));
+    }
+
+    #[test]
     fn nothing_to_record_is_said() {
         let (_door, mut desk) = tracks(vec![1]);
         assert!(desk.start(&[], 10).unwrap_err().contains("no input"));

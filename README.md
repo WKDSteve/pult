@@ -26,7 +26,7 @@ Ein virtueller Audio-Mixer für Windows, in Rust: mischt den Ton von Programmen,
 | Bus-Kompressor auf der Summe mit Parallel-Mix und Sidechain-Hochpass (`comp A1 3`, `comp A1 mix 50`, Spalte COMPRESSOR in der EQ-Ansicht) | fertig |
 | Multiband-Kompressor je Bus: drei Bänder mit Linkwitz-Riley-Weichen, je Band ein Regler (`mb A1 low 4`, Spalte MULTIBAND in der EQ-Ansicht) | fertig |
 | Mono und Seiten je Bus: Summe auf beide Seiten, eine Seite auf beide oder getauscht (`mix A1 mono`, **MONO** im Buszug, alle fünf in der EQ-Ansicht) | fertig |
-| Aufnahme je Bus: was ein Bus spielt als WAV mit 24 Bit, von Hand gestartet (`rec A1 on`, **REC** im Buszug) | fertig; alle Eingänge getrennt aufnehmen fehlt noch |
+| Aufnahme je Bus: was ein Bus spielt als WAV mit 24 Bit, von Hand gestartet (`rec A1 on`, **REC** im Buszug), oder jeder Eingang in eine eigene Datei (`rec A1 tracks`) | fertig |
 | Loudness je Bus nach EBU R128 (LUFS momentary/short-term/integrated, LRA, True Peak), unter dem Bus-Fader und im Zustand | fertig |
 | Mix-Minus (N-1): ein Bus für einen Anrufer hört alles außer dessen Stimme (`minus = 2` am Bus) | fertig |
 | PFL/AFL: Solo hört auf dem Monitor-Bus wahlweise vor dem Fader, unabhängig von Fader, Mute und Routing (`pfl on`, **SOLO** in der Kopfzeile) | fertig |

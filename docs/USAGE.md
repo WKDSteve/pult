@@ -388,6 +388,14 @@ pult run --profile meinprofil.toml --log abend.csv
   voll (4 GB, bei 48 kHz stereo gut 4 Stunden) oder kommt der Bus mit anderer Kanalzahl zurück, geht es in einer zweiten
   weiter (`… part 2.wav`). Kommt die Platte nicht nach, steht an der Stelle Stille, und pult nennt ihre Länge; der Ton
   selbst wartet nie auf die Platte. Solange der Bus kein Gerät hat, spielt er nichts, und die Aufnahme steht.
+  **Jeden Eingang für sich:** `rec A1 tracks`, im Fenster ein Rechtsklick auf **REC**, schreibt statt der Summe jeden
+  Eingang, der beim Start auf den Bus geht, in eine eigene Datei (`A1 <Datum> <Uhrzeit> <Eingang>.wav`), zum Nachbearbeiten.
+  Die Dateien fangen gemeinsam an, laufen in der Rate des Busses und sind gleich lang, passen also in jedem Programm
+  übereinander; ist ein Gerät zwischendurch weg, steht dort Stille. Aufgenommen wird jeder Eingang hinter seiner
+  Eingangsstufe (Filter, Gate, Kompressor und so weiter) und vor Fader, Pan und Send, so dass sich die Mischung neu machen
+  lässt. Ein stummer Eingang ist auch in seiner Datei still, ein Solo ändert nichts. Wer erst später auf den Bus geschaltet
+  wird, ist nicht dabei. Ein Bus nimmt entweder die Summe oder die Eingänge auf; für beides zugleich nimmt man zwei Busse.
+  Ist eine der Dateien voll, gehen alle gemeinsam in der nächsten weiter.
   Eine Aufnahme startet nur von Hand am PC: nicht beim Start, nicht aus Profil, Szene oder MIDI; die Seite auf dem Handy
   zeigt sie und kann sie beenden (`bus/<name>/rec`). Endet pult, wird die Datei sauber geschlossen, ohne Rückfrage. Wird pult
   hart beendet, auch beim Herunterfahren des PCs, ist sie trotzdem lesbar, es fehlt höchstens etwa die letzte halbe

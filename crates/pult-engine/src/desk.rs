@@ -141,7 +141,7 @@ impl EngineDesk {
                 let index = self.bus_index(bus)?;
                 self.running.apply(&Command::Eq(index, on))
             }
-            Action::BusRecord { bus, on } => self.at_bus(bus, |bus| Command::Record(bus, on)),
+            Action::BusRecord { bus, rec } => self.at_bus(bus, |bus| Command::Record(bus, rec)),
             Action::BusMix { bus, mode } => self.at_bus(bus, |bus| Command::BusMix(bus, mode)),
             Action::BusEqBand { bus, band, change } => {
                 let index = self.bus_index(bus)?;

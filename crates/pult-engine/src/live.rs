@@ -147,7 +147,7 @@ impl Running {
                 let state = if *on { "on" } else { "off" };
                 Ok(vec![format!("{}: eq {state}", self.buses[*bus].name)])
             }
-            Command::Record(bus, on) => self.record_bus(*bus, *on),
+            Command::Record(bus, rec) => self.record_bus(*bus, *rec),
             Command::BusMix(bus, mode) => Ok(self.set_mix(*bus, *mode)),
             Command::Limit(bus, change) => self.change_limit(*bus, *change),
             Command::EqBand(bus, band, change) => {

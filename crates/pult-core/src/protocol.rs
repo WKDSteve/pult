@@ -18,7 +18,7 @@ use crate::multiband::MultibandParam;
 use crate::strip::StripChange;
 use crate::vca::VcaChange;
 use crate::view::{Action, BusView, EventKind, EventView, GAIN_RANGE_DB, InputView, MeterPoint};
-use crate::view::{MixerView, SourceKind, check_amount};
+use crate::view::{MixerView, Rec, SourceKind, check_amount};
 
 /// The version of these messages; a change that an old client would misread raises it.
 pub const VERSION: u32 = 1;
@@ -849,7 +849,7 @@ fn set_of(command: &Command) -> Option<(Place, String, OpValue, u32)> {
             &format!("mb/{}", change.param().word()),
             Number(change.number()),
         ),
-        Command::Record(to, on) => at(Bus(to), "rec", Switch(on)),
+        Command::Record(to, rec) => at(Bus(to), "rec", Switch(rec != Rec::Off)),
         Command::BusMix(to, mode) => at(Bus(to), "mix", OpValue::Word(mode.word().to_owned())),
         Command::BusDelay(to, ms) => at(Bus(to), "delay", Number(ms)),
         Command::Monitor(to, on) => at(Bus(to), "monitor", Switch(on)),
@@ -1793,7 +1793,13 @@ mod tests {
                 r#"{{"op":"set","address":"bus/A1/rec","value":{value}}}"#
             ))
         };
-        assert_eq!(set("false"), Ok(Action::BusRecord { bus: 0, on: false }));
+        assert_eq!(
+            set("false"),
+            Ok(Action::BusRecord {
+                bus: 0,
+                rec: Rec::Off
+            })
+        );
         assert!(set("true").is_err_and(|why| why.contains("started at the pult itself")));
         assert!(set("1").is_err());
 
