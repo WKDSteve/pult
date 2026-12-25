@@ -499,6 +499,11 @@ band = 2
 gain_db = 3                  # außerdem kind, freq_hz und q
 ```
 
+Eine Szene kann auch eigene Werte von Gate und Kompressor bringen, mit denselben Schlüsseln wie ein Eingang
+(`gate_threshold_db`, `comp_ratio` …). Was sie davon nicht nennt, kommt vom Regler, den die Szene nennt, sonst von den
+Startwerten: So bringt sie immer dasselbe, egal was vorher eingestellt war. Eine Szene, die nur den Regler nennt, ersetzt
+eigene Werte.
+
 Gate, Kompressor und die Bänder des EQ gehen dabei in ihrer eigenen Zeit, nicht in der von `blend_ms`. Die Schlüssel eines
 Busses (`gain_db`, `mute`, `eq_on`) stehen vor seinem ersten `[[bus.eq]]` bzw. `[[scene.bus.eq]]`: Dahinter gehören sie in
 TOML schon zum Band.
