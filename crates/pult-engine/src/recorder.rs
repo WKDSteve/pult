@@ -264,6 +264,13 @@ impl Recorder {
         }
     }
 
+    /// The input `input` of the bus has so many channels now: its next file, too.
+    pub(crate) fn set_channels(&mut self, input: usize, channels: usize) {
+        if let Some(desk) = &mut self.tracks {
+            desk.set_channels(input, channels);
+        }
+    }
+
     /// Whether it records and nobody asked it to stop.
     pub(crate) fn is_recording(&self) -> bool {
         self.writing.is_some() && !self.told.stopping.load(Ordering::Relaxed)

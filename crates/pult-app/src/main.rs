@@ -31,12 +31,13 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, CentralPanel, Frame, ViewportCommand};
 use pult_app::console::{self, ConsoleState};
+use pult_app::newrate;
 use pult_app::options;
 use pult_app::settings::{self, AutoStart, Settings, Stored};
 use pult_app::start::{self, Choice, Opening, Start, USAGE};
 use pult_app::theme::Theme;
 use pult_app::tray::{self, Answer, Close, Command, Tray};
-use pult_core::view::{Desk, FakeDesk};
+use pult_core::view::{Action, Desk, FakeDesk, MixerView};
 use pult_engine::EngineDesk;
 
 // Debug builds abort on any allocation inside an audio callback, as the command line does
@@ -273,18 +274,41 @@ impl App {
     }
 
     /// Draws the options while they are up; a dialog over whatever the window shows.
-    fn options(&mut self, ui: &mut egui::Ui) {
+    fn options(&mut self, ui: &mut egui::Ui, view: Option<&MixerView>) {
         if !self.options_open || self.window != Window::Shown {
             return;
         }
         let start = self.settings.settings.auto_start();
-        let answer = options::show(ui, start, self.options_problem.as_deref());
+        let answer = options::show(ui, start, self.options_problem.as_deref(), view);
+        if let (Some(action), Some(desk), Some(view)) = (answer.action, &mut self.desk, view) {
+            self.state.act(desk.as_mut(), view.elapsed, action);
+        }
         if let Some(choice) = answer.choice {
             self.choose_start(choice);
         }
         if answer.close {
             self.options_open = false;
             self.options_problem = None;
+        }
+    }
+
+    /// Asks about a device that is back at another rate, one after the other; the other dialogs go
+    /// first.
+    fn ask_about_rates(&mut self, ui: &mut egui::Ui, view: &MixerView) {
+        if self.options_open || self.window != Window::Shown {
+            return;
+        }
+        let waiting = view.rate_questions.iter().find(|asked| !asked.declined);
+        let (Some(asked), Some(desk)) = (waiting, &mut self.desk) else {
+            return;
+        };
+        if let Some(accept) = newrate::ask(ui, asked) {
+            let action = Action::TakeRate {
+                target: asked.target,
+                rate: Some(asked.now.rate),
+                accept,
+            };
+            self.state.act(desk.as_mut(), view.elapsed, action);
         }
     }
 
@@ -359,7 +383,8 @@ impl eframe::App for App {
             if self.state.take_options_asked() {
                 self.options_open = true;
             }
-            self.options(ui);
+            self.options(ui, Some(&view));
+            self.ask_about_rates(ui, &view);
             if self.window == Window::Asking {
                 match tray::hint(ui) {
                     Some(Answer::ToTray) => {
@@ -397,7 +422,7 @@ impl eframe::App for App {
             }
             None => {}
         }
-        self.options(ui);
+        self.options(ui, None);
     }
 }
 

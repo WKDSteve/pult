@@ -20,6 +20,7 @@ pub use crate::binding::{
 pub use crate::busmix::MixMode;
 pub use crate::eq::{Band, BandChange, BandKind, EQ_BANDS};
 pub use crate::limiter::{LimitChange, LimitSettings};
+pub use crate::newrate::{Format, OnNewRate, RateQuestion};
 
 /// A snapshot of the whole mixer, taken about 30 times a second.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,6 +53,10 @@ pub struct MixerView {
     /// Solo on a monitor bus listens before the fader (PFL): a soloed input is heard there at
     /// unity, whatever its fader, mute, send and routing say. False: after them (AFL).
     pub pfl: bool,
+    /// What happens with a device that comes back in another format.
+    pub on_new_rate: OnNewRate,
+    /// The devices that are back in another format and wait for an answer, or got a no.
+    pub rate_questions: Vec<RateQuestion>,
 }
 
 /// Range of the dim level of a bus in dB: how far its dim switch turns it down.
@@ -439,6 +444,8 @@ pub enum EventKind {
     Slow,
     /// The recording of a bus ended by itself.
     Recording,
+    /// It is back in another format, and someone has to say whether to take it.
+    Asks,
 }
 
 /// Something that happened to a device, as one line.
@@ -645,6 +652,18 @@ pub enum Action {
     Pfl {
         /// Before the fader or not.
         on: bool,
+    },
+    /// Says what to do with a device that comes back in another format.
+    OnNewRate(OnNewRate),
+    /// Answers a [`RateQuestion`].
+    TakeRate {
+        /// The input or bus whose device it is.
+        target: crate::control::Target,
+        /// The rate of the question as it was read; a device may have changed again since.
+        /// `None` answers whatever is asked now.
+        rate: Option<u32>,
+        /// Take it, or let it stay away.
+        accept: bool,
     },
     /// Changes one setting of the multiband compressor of a bus.
     BusMultiband {
@@ -1010,6 +1029,8 @@ impl FakeDesk {
                 meter_point: MeterPoint::PostFader,
                 talk: false,
                 pfl: false,
+                on_new_rate: OnNewRate::default(),
+                rate_questions: Vec::new(),
                 inputs: vec![
                     input(
                         "CABLE Output (VB-Audio Virtual Cable)",
@@ -1221,6 +1242,35 @@ impl FakeDesk {
     }
 
     /// Dim, talkback and where solo listens.
+    /// The demo has a device to answer for only where a test put a question.
+    fn set_new_rate(&mut self, action: &Action) -> Reply {
+        let (target, rate, accept) = match *action {
+            Action::OnNewRate(on) => {
+                self.view.on_new_rate = on;
+                return Ok(vec![on.line().to_owned()]);
+            }
+            Action::TakeRate {
+                target,
+                rate,
+                accept,
+            } => (target, rate, accept),
+            _ => return Err("not for the rate of a device".to_owned()),
+        };
+        let index = crate::newrate::answered(&self.view.rate_questions, target, rate)?;
+        if !accept {
+            self.view.rate_questions[index].declined = true;
+            return Ok(vec![format!(
+                "{} stays away",
+                self.view.rate_questions[index].label
+            )]);
+        }
+        let taken = self.view.rate_questions.remove(index);
+        if let crate::control::Target::Input(input) = target {
+            self.input_mut(input)?.sample_rate = taken.now.rate;
+        }
+        Ok(vec![format!("{} at {}", taken.label, taken.now)])
+    }
+
     fn set_monitoring(&mut self, action: &Action) -> Result<Vec<String>, String> {
         let on_off = |on: bool| if on { "on" } else { "off" };
         match *action {
@@ -1674,6 +1724,7 @@ impl Desk for FakeDesk {
             Action::BusEqBand { bus, band, change } => self.set_band(bus, band, change),
             Action::BusLimit { bus, change } => self.set_limit(bus, change),
             Action::BusMonitor { bus, on } => self.set_monitor(bus, on),
+            Action::OnNewRate(_) | Action::TakeRate { .. } => self.set_new_rate(&action),
             Action::BusDelay { bus, ms } => {
                 let ms = crate::busdelay::check_delay(ms)?;
                 let bus = self.bus_mut(bus)?;

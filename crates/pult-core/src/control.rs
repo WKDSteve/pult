@@ -37,6 +37,9 @@
 //!                        make an input a talkback microphone: silent until `talk on`, which
 //!                        also dims the monitor buses; talk off ends it
 //! pfl on|off             solo on a monitor bus listens before the fader (PFL) or after it
+//! rate rebuild|ask|refuse
+//!                        what to do with a device that comes back at another sample rate;
+//!                        rate accept|decline <target> answers when it asks
 //! eq <target> on|off     switch the equalizer of a bus or of an input
 //! eq <target> <band> <setting> <value>
 //!                        one setting of one of its bands: gain <dB>, freq <Hz>, q <width>,
@@ -73,6 +76,7 @@ use crate::duck::DuckChange;
 use crate::eq::{BandChange, BandKind, EQ_BANDS};
 use crate::limiter::LimitChange;
 use crate::multiband::{BAND_WORDS, MultibandChange};
+use crate::newrate::OnNewRate;
 use crate::own_values::{DynamicsChange, DynamicsParam};
 use crate::select::{SelectError, select};
 use crate::sidechain::SidechainChange;
@@ -124,6 +128,10 @@ pub enum Command {
     Talk(bool),
     /// Lets solo on a monitor bus listen before the fader (PFL) or after it (AFL).
     Pfl(bool),
+    /// Says what to do with a device that comes back in another format.
+    OnNewRate(OnNewRate),
+    /// Takes the device of an input or a bus in its new format (true), or lets it stay away.
+    TakeRate(Target, bool),
     /// Sets the compressor of a bus by its one knob, 0 (off) to 10.
     BusComp(usize, f32),
     /// Sets the mix of the compressor of a bus in percent.
@@ -240,6 +248,10 @@ talkback <input> on|off
                      opens it on its buses and dims the monitor buses; talk off ends it
 pfl on|off           solo on a monitor bus listens before the fader: a soloed input is
                      heard there whatever its fader, mute and routing say; off is AFL
+rate rebuild|ask|refuse
+                     what to do with a device that comes back at another sample rate (or an
+                     input with other channels): take it, ask first, or leave it away until it
+                     is set back; rate accept <target> and rate decline <target> answer
 eq <target> on|off   switch the equalizer of a bus or of an input
 eq <target> <band> <setting> <value>
                      one setting of one of its 4 bands: gain <dB>, freq <Hz>, q <width>,
@@ -395,6 +407,7 @@ pub fn parse<S: AsRef<str>>(
         "safe" => safe(rest, names),
         "monitor" => monitor(rest, names),
         "dim" | "talkback" | "talk" | "pfl" => monitoring(&keyword.to_lowercase(), rest, names),
+        "rate" => new_rate(rest, names),
         "automix" => automix(rest, names),
         "mix" => bus_mix(rest, names),
         "rec" => record(rest, names),
@@ -771,6 +784,25 @@ fn monitoring<S: AsRef<str>>(
         (_, Target::Input(index), Some(on)) => Ok(Command::Talkback(index, on)),
         (_, Target::Input(_), None) => error(usage),
         (_, Target::Bus(_), _) => error("talkback works on inputs only"),
+    }
+}
+
+/// `rate rebuild|ask|refuse` and `rate accept|decline <target>`; the target may have several words.
+fn new_rate<S: AsRef<str>>(rest: &[&str], names: Names<'_, S>) -> Result<Command, ParseError> {
+    let usage = "usage: rate rebuild|ask|refuse, or rate accept|decline <target>";
+    match rest {
+        [word] => {
+            OnNewRate::from_word(word).map_or_else(|| error(usage), |on| Ok(Command::OnNewRate(on)))
+        }
+        [word, name @ ..] => {
+            let accept = match word.to_ascii_lowercase().as_str() {
+                "accept" => true,
+                "decline" => false,
+                _ => return error(usage),
+            };
+            Ok(Command::TakeRate(target(&name.join(" "), names)?, accept))
+        }
+        [] => error(usage),
     }
 }
 
@@ -1448,6 +1480,20 @@ mod tests {
         assert_eq!(ok("pfl on"), Command::Pfl(true));
         assert_eq!(ok("PFL off"), Command::Pfl(false));
         assert!(bad("pfl maybe").contains("usage: pfl"));
+        assert_eq!(ok("rate ask"), Command::OnNewRate(OnNewRate::Ask));
+        assert_eq!(
+            ok("RATE Accept a1"),
+            Command::TakeRate(Target::Bus(0), true)
+        );
+        assert_eq!(
+            ok("rate decline 1"),
+            Command::TakeRate(Target::Input(0), false)
+        );
+        for wrong in ["rate", "rate 48000", "rate take 1"] {
+            assert!(bad(wrong).contains("usage: rate"), "{wrong}");
+        }
+        // Without a target it is no setting either.
+        assert!(bad("rate accept").contains("usage: rate"));
     }
 
     #[test]

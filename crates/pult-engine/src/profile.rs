@@ -5,6 +5,9 @@
 //! record_dir = 'D:\Takes'      # optional: the folder recordings go to, a full path; without it
 //!                              # the folder pult in your music
 //! pfl = false                  # optional: true lets solo on a monitor bus listen before the fader
+//! on_new_rate = "rebuild"      # optional: a device that comes back at another sample rate, or an
+//!                              # input with other channels, plays on; "ask" asks first, "refuse"
+//!                              # leaves it away until it is set back
 //!
 //! [[bus]]
 //! name = "A1"                  # 1 to 8 letters, digits, - or _
@@ -143,6 +146,7 @@ use pult_core::duck::{DuckChange, DuckSettings};
 use pult_core::eq::BandChange;
 use pult_core::limiter::{DEFAULT_CEILING_DB, DEFAULT_LOOKAHEAD_MS, LimitSettings};
 use pult_core::multiband::MultibandSettings;
+use pult_core::newrate::OnNewRate;
 use pult_core::own_values::{DynamicsParam, OwnDynamics};
 use pult_core::sidechain::{SidechainChange, SidechainSettings};
 use pult_core::strip::StripSettings;
@@ -187,6 +191,8 @@ struct File {
     latency_ms: Option<u32>,
     #[serde(default)]
     pfl: bool,
+    #[serde(default)]
+    on_new_rate: OnNewRate,
     record_dir: Option<String>,
     #[serde(default)]
     bus: Vec<BusEntry>,
@@ -1054,6 +1060,7 @@ pub fn parse(text: &str) -> Result<RouteSpec, ProfileError> {
         latency_ms,
         scenes: Vec::with_capacity(file.scene.len()),
         pfl: file.pfl,
+        on_new_rate: file.on_new_rate,
         vcas: Vec::with_capacity(file.vca.len()),
         record_dir: file.record_dir,
     };
@@ -1246,6 +1253,9 @@ pub fn render(spec: &RouteSpec) -> String {
     let _ = writeln!(text, "latency_ms = {}", spec.latency_ms);
     if spec.pfl {
         let _ = writeln!(text, "pfl = true");
+    }
+    if spec.on_new_rate != OnNewRate::default() {
+        let _ = writeln!(text, "on_new_rate = \"{}\"", spec.on_new_rate.word());
     }
     text.push_str(&text_line("record_dir", spec.record_dir.as_ref()));
     for bus in &spec.buses {
@@ -1741,6 +1751,9 @@ fn merged(existing: &str, spec: &RouteSpec) -> Option<String> {
     }
 
     set_switch(file.as_table_mut(), "pfl", spec.pfl);
+    let written = file.get("on_new_rate").is_some() || spec.on_new_rate != OnNewRate::default();
+    let word = written.then(|| spec.on_new_rate.word().to_owned());
+    set_text(file.as_table_mut(), "on_new_rate", word.as_ref());
     set_text(file.as_table_mut(), "record_dir", spec.record_dir.as_ref());
 
     let buses = file.get_mut("bus")?.as_array_of_tables_mut()?;
@@ -2153,6 +2166,38 @@ mod tests {
             why.to_string().contains("the compressor ratio must be"),
             "{why}"
         );
+    }
+
+    #[test]
+    fn what_happens_at_a_new_rate_is_optional_and_survives_a_save() {
+        let without = "[[bus]]\nname = \"A1\"\ndevice = \"x\"\n\n\
+                       [[input]]\ndevice = \"y\"\nbuses = [\"A1\"]\n";
+        let mut spec = parse(without).expect("without");
+        assert_eq!(spec.on_new_rate, OnNewRate::Rebuild);
+        // As it is without a word: nothing is written.
+        assert!(!render(&spec).contains("on_new_rate"));
+        let kept = merged(without, &spec).expect("merges");
+        assert!(!kept.contains("on_new_rate"), "{kept}");
+        for on in [OnNewRate::Ask, OnNewRate::Refuse] {
+            spec.on_new_rate = on;
+            for text in [
+                render(&spec),
+                merged(without, &spec).expect("merges"),
+                merged(&format!("on_new_rate = \"rebuild\"\n{without}"), &spec).expect("merges"),
+            ] {
+                assert_eq!(parse(&text).expect("reads back").on_new_rate, on, "{text}");
+            }
+        }
+        // Somebody wrote it down: it stays there, with its comment.
+        let said = format!("on_new_rate = \"rebuild\" # plays on\n{without}");
+        spec.on_new_rate = OnNewRate::Rebuild;
+        let kept = merged(&said, &spec).expect("merges");
+        assert!(
+            kept.contains("on_new_rate = \"rebuild\" # plays on"),
+            "{kept}"
+        );
+        let wrong = parse(&format!("on_new_rate = \"maybe\"\n{without}")).unwrap_err();
+        assert!(wrong.to_string().contains("rebuild"), "{wrong}");
     }
 
     #[test]

@@ -53,8 +53,10 @@ impl Tracks {
         }
     }
 
-    /// Takes the sound of `input` for the frames from `done` on.
-    fn take(&mut self, input: usize, done: usize, sound: &[f32], muted: bool) {
+    /// Takes the sound of `input` and its channels for the frames from `done` on. The input may
+    /// have come back with other channels than its file has: a file of one gets the mean, the
+    /// channels a file has too many get the last one there is.
+    fn take(&mut self, input: usize, done: usize, sound: (&[f32], usize), muted: bool) {
         if !self.on {
             return;
         }
@@ -63,14 +65,20 @@ impl Tracks {
         };
         let aim = if muted { 0.0 } else { 1.0 };
         let from = std::mem::replace(&mut place.gain, aim);
-        let frames = sound.len() / place.channels;
+        let (sound, channels) = sound;
+        let frames = sound.len() / channels;
         let step = (aim - from) / frames.max(1) as f32;
         let block = self.block[done * self.width..].chunks_exact_mut(self.width);
         let mut gain = from;
-        for (frame, sound) in block.zip(sound.chunks_exact(place.channels)) {
+        for (frame, sound) in block.zip(sound.chunks_exact(channels)) {
             gain += step;
-            for (sample, &heard) in frame[place.at..].iter_mut().zip(sound) {
-                *sample = heard * gain;
+            let track = &mut frame[place.at..place.at + place.channels];
+            if place.channels == 1 {
+                track[0] = sound.iter().sum::<f32>() / channels as f32 * gain;
+                continue;
+            }
+            for (at, sample) in track.iter_mut().enumerate() {
+                *sample = sound[at.min(channels - 1)] * gain;
             }
         }
     }
@@ -113,7 +121,7 @@ impl TracksDoor {
     }
 
     /// Takes the sound of `input` for the frames from `done` on, before fader and pan.
-    pub(crate) fn take(&mut self, input: usize, done: usize, sound: &[f32], muted: bool) {
+    pub(crate) fn take(&mut self, input: usize, done: usize, sound: (&[f32], usize), muted: bool) {
         if let Some(tracks) = &mut self.now {
             tracks.take(input, done, sound, muted);
         }
@@ -137,6 +145,13 @@ pub struct TracksDesk {
 }
 
 impl TracksDesk {
+    /// The input `input` came back with `channels` channels: the next recording has as many.
+    pub fn set_channels(&mut self, input: usize, channels: usize) {
+        if let Some(known) = self.channels.get_mut(input) {
+            *known = channels;
+        }
+    }
+
     /// Starts to record `inputs` (their indices in the bus) with room for `frames` frames, what the
     /// writer may fall behind. Gives the end to write from, the switch that ends it, and how many
     /// channels each input has, side by side in this order in every frame.
@@ -236,17 +251,17 @@ mod tests {
         let (mut reel, switch, channels) = desk.start(&[0, 2], 100).expect("starts");
         assert_eq!(channels, [2, 1]);
         door.begin(2);
-        door.take(0, 0, &[0.1, 0.2, 0.3, 0.4], false);
-        door.take(1, 0, &[0.9, 0.9], false);
-        door.take(2, 1, &[0.5], false);
+        door.take(0, 0, (&[0.1, 0.2, 0.3, 0.4], 2), false);
+        door.take(1, 0, (&[0.9, 0.9], 1), false);
+        door.take(2, 1, (&[0.5], 1), false);
         door.end(2);
         // The next callback has nothing of the first input: no old sound in its place.
         door.begin(1);
-        door.take(2, 0, &[0.6], false);
+        door.take(2, 0, (&[0.6], 1), false);
         door.end(1);
         switch.stop();
         door.begin(1);
-        door.take(0, 0, &[0.9, 0.9], false);
+        door.take(0, 0, (&[0.9, 0.9], 2), false);
         door.end(1);
         assert_eq!(
             all(&mut reel),
@@ -258,12 +273,32 @@ mod tests {
     }
 
     #[test]
+    fn an_input_that_came_back_with_other_channels_stays_in_its_place() {
+        let (mut door, mut desk) = tracks(vec![1, 2, 1]);
+        let (mut reel, ..) = desk.start(&[0, 1, 2], 100).expect("starts");
+        door.begin(2);
+        door.take(0, 0, (&[0.2, 0.4, 0.6, 0.8], 2), false);
+        door.take(1, 0, (&[0.5, 0.7], 1), false);
+        door.take(2, 0, (&[0.9, 0.9], 1), false);
+        door.end(2);
+        let sound = all(&mut reel).1;
+        let wanted = [0.3, 0.5, 0.5, 0.9, 0.7, 0.7, 0.7, 0.9];
+        assert_eq!(sound.len(), wanted.len());
+        for (got, wanted) in sound.iter().zip(wanted) {
+            assert!((got - wanted).abs() < 1e-6, "{sound:?}");
+        }
+        // The next recording has the new channels.
+        desk.set_channels(0, 2);
+        assert_eq!(desk.start(&[0, 1], 100).expect("starts").2, [2, 2]);
+    }
+
+    #[test]
     fn a_muted_input_glides_to_silence_and_back() {
         let (mut door, mut desk) = tracks(vec![1]);
         let (mut reel, _switch, _) = desk.start(&[0], 100).expect("starts");
         for muted in [false, true, true, false] {
             door.begin(4);
-            door.take(0, 0, &[1.0; 4], muted);
+            door.take(0, 0, (&[1.0; 4], 1), muted);
             door.end(4);
         }
         let sound = all(&mut reel).1;
@@ -279,7 +314,7 @@ mod tests {
         let (mut reel, _switch, _) = desk.start(&[0], ROOM * 2).expect("starts");
         for frames in [ROOM + 1, 2] {
             door.begin(frames);
-            door.take(0, 0, &[0.5; 2], false);
+            door.take(0, 0, (&[0.5; 2], 1), false);
             door.end(frames);
         }
         let gap = Piece::Gap {
@@ -298,7 +333,7 @@ mod tests {
         let why = desk.start(&[0], 10).expect_err("nobody plays");
         assert!(why.contains("no device"), "{why}");
         door.begin(1);
-        door.take(0, 0, &[0.5], false);
+        door.take(0, 0, (&[0.5], 1), false);
         door.end(1);
         let (mut reel, ..) = last.expect("the last");
         assert_eq!(all(&mut reel).1, [0.5]);
@@ -318,7 +353,7 @@ mod tests {
         assert_no_alloc::assert_no_alloc(|| {
             for muted in [false, true, false] {
                 door.begin(4);
-                door.take(0, 0, &[0.5; 8], muted);
+                door.take(0, 0, (&[0.5; 8], 2), muted);
                 door.end(4);
             }
             door.begin(ROOM * 2);

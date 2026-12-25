@@ -44,6 +44,16 @@ Der ganze Zustand als JSON. `503 not_ready`, bis der Besitzer der Route das erst
   "dropouts_per_hour": 0.0,
   "glitches": 0,
   "meter_point": "post",
+  "on_new_rate": "ask",
+  "rate_questions": [
+    {
+      "target": "bus/A2",
+      "label": "A2 Kopfhörer",
+      "was": { "rate": 48000, "channels": 2 },
+      "now": { "rate": 44100, "channels": 2 },
+      "declined": false
+    }
+  ],
   "profile": "abend.toml",
   "inputs": [
     {
@@ -107,6 +117,9 @@ Der ganze Zustand als JSON. `503 not_ready`, bis der Besitzer der Route das erst
   zehnmal pro Sekunde; `pult run` berichtet alle 200 ms.
 - `events` sind die letzten 32 Ereignisse; `seq` zählt hoch und zeigt, welche ein Client schon kennt. `type` ist `lost`,
   `back`, `refused` oder `slow`.
+- `on_new_rate` sagt, was mit einem Gerät geschieht, das mit einer anderen Abtastrate zurückkommt: `rebuild`, `ask` oder
+  `refuse`. `rate_questions` nennt die Geräte, die bei `ask` auf eine Antwort warten (`declined`: ein Nein gab es schon).
+  Ein pult, das beides noch nicht kennt, lässt es weg: es lehnt solche Geräte ab, und `on_new_rate` liest sich als `refuse`.
 - `backup_for` steht an einem Bus nur, solange er auf seinem Ersatzgerät spielt, und nennt sein eigenes Gerät; `device` ist dann
   der Ersatz.
 - `gain_db`, `pan`, `muted` und `buses` nennen das Ziel. Läuft eine Rampe, folgt der Ton noch.
@@ -172,6 +185,8 @@ Eine Operation als JSON-Objekt, `Content-Type: application/json`. Unbekannte Fel
 | `{"op": "set", "address": "input/2/gain", "value": -6, "ramp_ms": 500}` | einen Gain (auch den einer VCA) oder Pan in so vielen Millisekunden erreichen, höchstens 60000; bei anderen Adressen abgelehnt |
 | `{"op": "scene", "name": "abend"}` | zu einer Szene wechseln, Groß- und Kleinschreibung zählen nicht |
 | `{"op": "meter_point", "value": "pre"}` | Eingangs-Meter auf das legen, was ankommt, vor Gate und Kompressor (`pre`), oder auf das, was in den Mix geht (`post`) |
+| `{"op": "on_new_rate", "value": "ask"}` | was mit einem Gerät geschieht, das mit einer anderen Abtastrate zurückkommt: `rebuild`, `ask` oder `refuse` |
+| `{"op": "take_rate", "target": "bus/A2", "accept": true, "rate": 44100}` | eine Frage aus `rate_questions` beantworten; mit `rate` nur, wenn das Gerät noch diese Rate hat |
 | `{"op": "save"}` | den Stand in das Profil speichern, aus dem die Route kam |
 | `{"op": "stop"}` | die Route beenden; wer sie betreibt, macht das in der nächsten Runde selbst und räumt auf |
 | `{"op": "learn", "target": "input/1/gain"}` | die nächste Bewegung am MIDI-Controller bindet die Adresse oder `scene/<name>` |

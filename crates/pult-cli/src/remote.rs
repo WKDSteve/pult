@@ -249,6 +249,16 @@ fn answer(request: &Remote) -> Result<Vec<String>, Problem> {
 /// One line per input, bus and VCA, as `show` in the input line prints them, and the scenes.
 fn shown(state: &State) -> Vec<String> {
     let mut lines = Vec::with_capacity(state.inputs.len() + state.buses.len() + 1);
+    for asked in &state.rate_questions {
+        let name = asked.target.rsplit('/').next().unwrap_or_default();
+        lines.push(pult_core::newrate::waiting_line(
+            &asked.label,
+            name,
+            asked.now,
+            asked.was,
+            asked.declined,
+        ));
+    }
     for input in &state.inputs {
         let mut line = format!(
             "[{}] {}  gain {:.1} dB  pan {:.2}  -> {}",
@@ -365,6 +375,24 @@ mod tests {
             lines
                 .iter()
                 .all(|line| !line.starts_with("A2 ") || !line.contains("backup"))
+        );
+    }
+
+    #[test]
+    fn show_says_which_device_waits_for_an_answer() {
+        let format = |rate| pult_core::Format { rate, channels: 2 };
+        let mut view = FakeDesk::new().view();
+        view.rate_questions = vec![pult_core::RateQuestion {
+            target: pult_core::control::Target::Bus(0),
+            label: "A1 Focusrite".to_owned(),
+            was: format(48_000),
+            now: format(44_100),
+            declined: true,
+        }];
+        let lines = shown(&State::new(&view, Vec::new()));
+        assert_eq!(
+            lines[0],
+            "A1 Focusrite stays away at 44100 Hz instead of 48000 Hz (rate accept A1)"
         );
     }
 

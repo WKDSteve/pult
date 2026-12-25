@@ -98,6 +98,7 @@ impl Offline {
         let mut buses = Vec::with_capacity(spec.buses.len());
         let mut meters = Vec::with_capacity(spec.buses.len());
         let mut recorders = Vec::with_capacity(spec.buses.len());
+        let mut doors = Vec::with_capacity(spec.buses.len());
         for (bus, mixer_inputs) in spec.buses.iter().zip(bus_inputs) {
             let (mut mixer, handle) = Mixer::new(mixer_inputs, channels);
             let loudness = match pult_core::loudness(channels, rate, 2.0) {
@@ -110,6 +111,7 @@ impl Offline {
             };
             set_up_bus(&handle, spec, buses.len());
             recorders.push(crate::recorder::attach(&mut mixer, channels, rate));
+            doors.push(mixer.open_door());
             // What `start` and the slot of the bus do before its first callback.
             mixer.suspend();
             mixer.resume(channels);
@@ -134,6 +136,7 @@ impl Offline {
             spec: spec.clone(),
             _loudness: None,
             recorders,
+            doors,
             dim: vec![false; spec.buses.len()],
             talk: false,
             alarm: crate::alarm::Alarm::silent(),
@@ -190,8 +193,34 @@ impl Offline {
         self.running.buses[bus].present = true;
     }
 
+    /// The device of input `input` is back with `channels` channels at `rate` Hz: from now on it
+    /// delivers so, as [`crate::start`] does with an input that returns in another format. It
+    /// delivered nothing since it was gone; that is the caller's to do.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidRoute`] without channels or a rate, or when a bus has not taken the last
+    /// change of the input yet, which takes one call of [`Self::process`].
+    ///
+    /// # Panics
+    ///
+    /// When there is no input `input`.
+    pub fn return_at(&mut self, input: usize, rate: u32, channels: usize) -> Result<(), Error> {
+        if channels == 0 || rate == 0 {
+            return Err(Error::InvalidRoute(
+                "a route without devices needs channels and a rate".to_owned(),
+            ));
+        }
+        for (mixer, _) in (self.mixers.iter_mut().zip(&self.suspended)).filter(|(_, gone)| **gone) {
+            mixer.take_new_inputs();
+        }
+        let format = pult_core::Format { rate, channels };
+        self.inputs_fed[input] = self.running.rebuild_input(input, format)?;
+        Ok(())
+    }
+
     /// One callback of every device: passes `inputs[i]` (interleaved, the channels of
-    /// [`Self::new`], any number of frames at the input's own rate, none for one that delivers
+    /// [`Self::new`] or its last [`Self::return_at`], any number of frames at the input's own rate, none for one that delivers
     /// nothing) through the stage of input `i` into every ring of it, then lets every bus mix
     /// `frames` frames; a suspended bus puts out silence.
     /// Returns what the buses put out, one interleaved buffer each.

@@ -332,6 +332,10 @@ pub(crate) struct Slot {
     next_try: Instant,
     /// The last reason a retry failed, reported once per reason.
     pub(crate) refused: Option<String>,
+    /// The device is back in another format, and whether to take it is asked or was declined.
+    pub(crate) asked: Option<crate::newrate::Asked>,
+    /// The other format somebody said yes to.
+    pub(crate) accepted: Option<pult_core::Format>,
     /// Whether the open stream's missing realtime priority was reported.
     told_slow: bool,
 }
@@ -356,6 +360,8 @@ impl Slot {
             watch: Watch::new(now),
             next_try: now,
             refused: None,
+            asked: None,
+            accepted: None,
             told_slow: false,
         }
     }
@@ -429,6 +435,7 @@ impl Slot {
                 }
                 self.name = name;
                 self.refused = None;
+                self.asked = None;
                 self.told_slow = false;
                 Ok(())
             }
@@ -562,6 +569,21 @@ impl Slot {
         }
         self.next_try = now + RETRY_EVERY;
         true
+    }
+
+    /// The mixer of a bus that has no stream just now.
+    pub(crate) fn held_mixer(&mut self) -> Option<&mut Mixer> {
+        match &mut self.held {
+            Some(Feed::Bus(mixer)) => Some(mixer),
+            _ => None,
+        }
+    }
+
+    /// Gives the closed slot another feed. The old one is dropped, also when a stream that did not
+    /// hand it back in time does so later.
+    pub(crate) fn replace(&mut self, feed: Feed) {
+        (self.home, self.back) = mpsc::channel();
+        self.held = Some(feed);
     }
 
     /// Whether `reason` is a new one why the device does not open; each is told once.
