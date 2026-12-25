@@ -1038,6 +1038,98 @@ mod tests {
         assert_eq!(quiet[quiet.len() - 1], 0.0005);
     }
 
+    /// The milliseconds until the first frame of `gains` that `arrived` accepts.
+    fn time_to(gains: &[f32], rate: u32, arrived: impl Fn(f32) -> bool) -> f32 {
+        let frames = gains.iter().position(|gain| arrived(*gain));
+        (frames.expect("it arrives") + 1) as f32 * 1000.0 / rate as f32
+    }
+
+    /// `measured` milliseconds are `said` ones, to 1 % and two frames.
+    fn assert_time(what: &str, rate: u32, measured: f32, said: f32) {
+        let allowed = said * 0.01 + 2000.0 / rate as f32;
+        assert!(
+            (measured - said).abs() <= allowed,
+            "{what} at {rate} Hz: {measured} ms instead of {said} ms"
+        );
+    }
+
+    /// What `process` makes of a second of the constant `value`, as its gain in every frame.
+    fn gains(value: f32, rate: u32, process: impl FnOnce(&mut [f32])) -> Vec<f32> {
+        let mut data = vec![value; rate as usize];
+        process(&mut data);
+        data.iter().map(|sample| sample / value).collect()
+    }
+
+    #[test]
+    fn a_gate_opens_and_closes_in_the_times_it_says() {
+        for rate in [44_100, 48_000, 96_000] {
+            for (attack_ms, release_ms) in [(1.0, 20.0), (10.0, 200.0), (100.0, 500.0)] {
+                let (controls, _) = gate(GateParams {
+                    threshold_db: -40.0,
+                    attack_ms,
+                    release_ms,
+                    ..GateParams::default()
+                });
+                let mut gate = Gate::new(rate);
+                gate.start_over();
+                let opens = gains(0.5, rate, |data| gate.process(&controls, data, 1));
+                let measured = time_to(&opens, rate, |gain| gain >= 0.99);
+                assert_time("attack", rate, measured, attack_ms);
+                // The level falls and the hold runs first: the release counts from its first step.
+                let closes = gains(0.001, rate, |data| gate.process(&controls, data, 1));
+                let begins = closes.iter().position(|gain| *gain < 0.9999);
+                let closes = &closes[begins.expect("it closes")..];
+                let measured = time_to(closes, rate, |gain| gain <= 0.01);
+                assert_time("release", rate, measured, release_ms);
+            }
+        }
+    }
+
+    #[test]
+    fn a_compressor_turns_down_and_lets_go_in_the_times_it_says() {
+        // One time constant: 63.2 % of the way there, 36.8 % left of it on the way back.
+        let (there, left) = (0.632, 0.368);
+        for rate in [44_100, 48_000, 96_000] {
+            for (attack_ms, release_ms) in [(1.0, 20.0), (10.0, 150.0), (100.0, 400.0)] {
+                let (controls, _) = compressor(CompressorParams {
+                    threshold_db: -26.0,
+                    ratio: 4.0,
+                    attack_ms,
+                    release_ms,
+                    makeup_db: 0.0,
+                });
+                let mut compressor = Compressor::new(rate);
+                let down = gains(0.5, rate, |data| compressor.process(&controls, data, 1));
+                let all = linear_db(down[down.len() - 1]);
+                assert!((-15.1..-14.9).contains(&all), "{all} dB");
+                let measured = time_to(&down, rate, |gain| linear_db(gain) <= there * all);
+                assert_time("attack", rate, measured, attack_ms);
+                let back = gains(0.001, rate, |data| compressor.process(&controls, data, 1));
+                let measured = time_to(&back, rate, |gain| linear_db(gain) >= left * all);
+                assert_time("release", rate, measured, release_ms);
+            }
+        }
+    }
+
+    #[test]
+    fn silence_stays_silence() {
+        let (gate_controls, mut gate) = gate(GateParams::default());
+        let (comp_controls, mut compressor) = compressor(CompressorParams {
+            makeup_db: COMPRESSOR_MAKEUP_DB.1,
+            ..CompressorParams::default()
+        });
+        // From the start, and right behind something loud, while both still move.
+        for _ in 0..2 {
+            let mut data = steady(0.0, 300, 2);
+            gate.process(&gate_controls, &mut data, 2);
+            compressor.process(&comp_controls, &mut data, 2);
+            assert!(data.iter().all(|sample| *sample == 0.0));
+            let mut loud = steady(0.9, 300, 2);
+            gate.process(&gate_controls, &mut loud, 2);
+            compressor.process(&comp_controls, &mut loud, 2);
+        }
+    }
+
     #[test]
     fn both_work_without_allocating() {
         let (gate_controls, mut gate) = gate(GateParams::default());
