@@ -565,6 +565,7 @@ impl MixerInput {
         out_channels: usize,
         frames: usize,
         (solo_here, pfl): (bool, bool),
+        (tracks, index): (&mut Option<crate::tracks::TracksDoor>, usize),
     ) {
         // Listened to before the fader: soloed, on a bus whose solo is PFL.
         let listen = pfl && self.controls.soloed.load(Ordering::Acquire);
@@ -585,6 +586,10 @@ impl MixerInput {
             let n = (frames - done).min(MAX_CHUNK);
             // A priming ring is silent, and the ramps wait: a fade-in starts with the sound.
             if self.next_chunk(n) {
+                if let Some(tracks) = tracks.as_mut().filter(|_| routed) {
+                    let muted = self.controls.muted.load(Ordering::Acquire);
+                    tracks.take(index, done, &self.resampled[..n * ch], muted);
+                }
                 // Gate and compressor ran in the input's stage, before the ring; the automix
                 // share glides over the block.
                 let share = self
@@ -811,6 +816,8 @@ pub struct Mixer {
     loudness: Option<crate::loudness::LoudnessTap>,
     /// Where the output goes to be recorded, off this thread.
     tape: Option<crate::tape::TapeTap>,
+    /// Where the inputs go to be recorded apart, off this thread.
+    tracks: Option<crate::tracks::TracksDoor>,
     /// The last factor of the chain: 1 while the route plays, down to 0 when it leaves.
     end: Ramp,
     /// What `end` aims at: [`BusControls::leaving`] as the latest callback saw it.
@@ -845,6 +852,7 @@ impl Mixer {
             opening: false,
             loudness: None,
             tape: None,
+            tracks: None,
             end: Ramp::new(rate, 1.0),
             leaving: false,
         };
@@ -904,8 +912,15 @@ impl Mixer {
             self.controls.solo_here.load(Ordering::Acquire),
             self.controls.pfl.load(Ordering::Acquire),
         );
-        for input in &mut self.inputs {
-            input.mix_into(out, self.out_channels, frames, solo);
+        if let Some(tracks) = &mut self.tracks {
+            tracks.begin(frames);
+        }
+        for (index, input) in self.inputs.iter_mut().enumerate() {
+            let tracks = (&mut self.tracks, index);
+            input.mix_into(out, self.out_channels, frames, solo, tracks);
+        }
+        if let Some(tracks) = &mut self.tracks {
+            tracks.end(frames);
         }
         self.eq.process(&self.controls.eq, out, self.out_channels);
         self.comp
@@ -991,6 +1006,15 @@ impl Mixer {
     /// records.
     pub fn set_tape(&mut self, tap: crate::tape::TapeTap) {
         self.tape = Some(tap);
+    }
+
+    /// Lets every input of the bus be recorded apart ([`crate::tracks`]), started from the desk
+    /// this returns.
+    pub fn open_tracks(&mut self) -> crate::tracks::TracksDesk {
+        let channels = self.inputs.iter().map(|input| input.channels).collect();
+        let (door, desk) = crate::tracks::tracks(channels);
+        self.tracks = Some(door);
+        desk
     }
 }
 

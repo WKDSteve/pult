@@ -72,9 +72,24 @@ pub struct TapeTap {
 }
 
 impl TapeTap {
+    /// Whether a recording runs: what plays now would be taken.
+    #[must_use]
+    pub fn is_wanted(&self) -> bool {
+        self.session.load(Ordering::Acquire) != 0
+    }
+
     /// Hands over `out` (interleaved, `channels` per frame) while a recording runs. Does not
     /// allocate, lock or wait.
     pub fn feed(&mut self, out: &[f32], channels: usize) {
+        self.hand_over(Some(out), out.len() / channels.max(1), channels);
+    }
+
+    /// As [`Self::feed`] for `frames` frames nobody has: they are a gap in the recording.
+    pub fn feed_nothing(&mut self, frames: usize, channels: usize) {
+        self.hand_over(None, frames, channels);
+    }
+
+    fn hand_over(&mut self, out: Option<&[f32]>, frames: usize, channels: usize) {
         let session = self.session.load(Ordering::Acquire);
         if session != self.told || (session != 0 && channels != self.channels) {
             // A gap at the end belongs to what ends here.
@@ -85,7 +100,7 @@ impl TapeTap {
                     self.late = 0;
                 }
                 if session != 0 {
-                    self.late += (out.len() / channels.max(1)) as u64;
+                    self.late += frames as u64;
                 }
                 return;
             }
@@ -100,12 +115,13 @@ impl TapeTap {
         if session == 0 || channels == 0 {
             return;
         }
-        let samples = out.len() / channels * channels;
+        let samples = frames * channels;
         // All of a callback or nothing: a gap is then at one place.
-        if self.samples.slots() < samples || !self.tell_missing() {
-            self.missing += (samples / channels) as u64;
+        let Some(out) = out.filter(|_| self.samples.slots() >= samples && self.tell_missing())
+        else {
+            self.missing += frames as u64;
             return;
-        }
+        };
         if let Ok(chunk) = self.samples.write_chunk_uninit(samples) {
             chunk.fill_from_iter(out[..samples].iter().copied());
             self.written += samples as u64;
