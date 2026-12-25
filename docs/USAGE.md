@@ -12,7 +12,7 @@ Programme ──► CABLE Input ══ VB-CABLE ══ CABLE Output ──► pu
 
 1. **VB-CABLE installieren**, falls noch nicht vorhanden: von der Seite des Herstellers VB-Audio. VB-CABLE ist Donationware und für private Nutzung frei; pult liefert es nicht mit. Den Installer selbst starten (Rechtsklick, als Administrator), danach neu starten.
 2. **Abtastrate** (empfohlen, nicht nötig): In *Systemsteuerung, Sound* bei `CABLE Output` (Aufnahme), `CABLE Input` (Wiedergabe) und dem Scarlett (Wiedergabe) unter *Eigenschaften, Erweitert* dasselbe Standardformat wählen, zum Beispiel 24 Bit, 48000 Hz. Weichen die Raten ab, rechnet pult jeden Eingang auf die Rate seines Busses um; mit gleichen Raten bleibt nur der feine Ausgleich der Takt-Drift. `pult run` zeigt beim Start die Rate jedes Geräts.
-3. **Bauen**: `cargo build --release` im Repo. Das Programm liegt dann unter `target\release\pult.exe`.
+3. **Bauen**: `cargo build --release` im Repo. Das Programm liegt dann unter `target\release\pult.exe`, daneben das Fenster `pult-app.exe`: Mit einem Profil als Argument startet es dessen Route, `--demo` zeigt ein Demo-Pult ohne Audiogerät, `--tray` öffnet das zuletzt geöffnete Profil mit dem Fenster im Tray.
 
 ## 2. Geräte ansehen
 
@@ -680,7 +680,7 @@ pult show
 
 | Befehl | Wirkung |
 |---|---|
-| `pult gain`, `mute`, `unmute`, `solo`, `unsolo`, `pan`, `gate`, `comp`, `eq`, `limit`, `route`, `unroute`, `vca`, `safe`, `scene` | wie in der Eingabezeile (siehe 7.) |
+| `pult gain`, `mute`, `unmute`, `solo`, `unsolo`, `pan`, `gate`, `comp`, `eq`, `limit`, `route`, `unroute`, `send`, `vca`, `safe`, `scene` | wie in der Eingabezeile (siehe 7.) |
 | `pult scenes` | die Szenen, je eine Zeile |
 | `pult show` | Eingänge, Busse, VCAs und Szenen; `pult show --json` den ganzen Zustand für Programme |
 | `pult save` | in das Profil speichern, aus dem die Route kam; eine andere Datei geht von außen nicht |
@@ -688,6 +688,7 @@ pult show
 | `pult stop` | die Route beenden, wie Enter in ihr oder Beenden im Fenster; läuft keine, ist das kein Fehler |
 | `pult start` | das Fenster starten, außer es läuft schon eine Route; `pult start --open` zeigt danach die Fernbedienung |
 
+- **Nur in der Eingabezeile:** `polarity`, `hpf`, `lpf`, `delay`, `width`, `duck`, `sidechain`, `deess`, `mb`, `mix`, `rec`, `dim`, `talkback`, `talk`, `pfl`, `monitor` und `automix` nimmt `pult <Befehl>` nicht an.
 - **Eingänge** findet pult über die Nummer, einen eindeutigen Teil des Namens oder des Labels. Anführungszeichen sind
   nicht nötig: `pult mute Analogue 1` und `pult mute "Analogue 1"` meinen dasselbe.
 - **Ende:** 0 hat geklappt; 1 kein pult läuft oder es hat abgelehnt; 2 die Wörter passen nicht. Der Grund steht auf stderr.

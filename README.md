@@ -50,7 +50,7 @@ Ein virtueller Audio-Mixer für Windows, in Rust: mischt den Ton von Programmen,
 | Limiter je Bus hinter dem Fader, von Anfang an an: `limit A1 -3`, `limit A1 look 2`, im Profil, von außen, per MIDI und im Fenster (`docs/USAGE.md`) | fertig |
 | Automixer für mehrere Mikrofone nach dem Gain-Sharing-Prinzip (Dugan): `automix = true` je Eingang im Profil (`docs/USAGE.md`) | fertig |
 | Verzögerung je Bus hinter dem Limiter, ohne Knacken beim Ändern: `delay A1 12`, `delay_ms` im Profil, von außen und per MIDI (`docs/USAGE.md`) | fertig; im Fenster Spalte DELAY in der Ansicht EQ, darunter die Summe dessen, was den Ton des Busses aufhält |
-| Limiter je Eingang, Rauschunterdrückung | geplant |
+| Rauschunterdrückung | geplant |
 
 ## Plattformen
 
@@ -69,6 +69,7 @@ Ein virtueller Audio-Mixer für Windows, in Rust: mischt den Ton von Programmen,
 | `crates/pult-hub` | die lokale Steuerschnittstelle auf `appkit-hub` ([`docs/CONTROL.md`](docs/CONTROL.md)); hält `axum` und `tokio` von den Audio-Crates fern |
 | `crates/pult-midi` | der MIDI-Controller auf `midir`: Gerät und Belegung, außerhalb der Audio-Callbacks |
 | `crates/pult-cli` | das Programm `pult` |
+| `crates/pult-app` | das Fenster `pult-app` mit Tray-Symbol |
 | `crates/pult-plughost` | Spike, von pult noch nicht benutzt: der Weg zu Plug-ins in einem eigenen Prozess. Ein Einschleifpunkt schreibt jeden Block in einen Ring im Shared Memory und liest den Block davor zurück (ein Block Latenz, nie ein Warten); `pult-plughost bench` misst Ausfälle, Weckzeiten und CPU und beendet auf Wunsch den Host-Prozess mittendrin. Statt eines Plug-ins rechnet ein Gain. Nicht im Release-Zip |
 
 Den Weg des Tons zeigt [docs/diagrams/signal-path.mmd](docs/diagrams/signal-path.mmd) (Mermaid): ein Eingang läuft einmal durch seinen Eingangszug, dann in einen Ring je Bus, und jeder Bus mischt im Takt seines eigenen Ausgangs.
