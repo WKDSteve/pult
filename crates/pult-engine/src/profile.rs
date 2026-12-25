@@ -209,6 +209,26 @@ struct VcaEntry {
     recall_safe: bool,
 }
 
+/// The single values of a gate and a compressor that a table names, each with what it sets. The
+/// table of an input and that of a scene have the same keys, and serde can not share them between
+/// tables that refuse unknown ones.
+macro_rules! own_named {
+    ($entry:expr) => {
+        [
+            (DynamicsParam::GateThreshold, $entry.gate_threshold_db),
+            (DynamicsParam::GateRange, $entry.gate_range_db),
+            (DynamicsParam::GateAttack, $entry.gate_attack_ms),
+            (DynamicsParam::GateHold, $entry.gate_hold_ms),
+            (DynamicsParam::GateRelease, $entry.gate_release_ms),
+            (DynamicsParam::CompThreshold, $entry.comp_threshold_db),
+            (DynamicsParam::CompRatio, $entry.comp_ratio),
+            (DynamicsParam::CompAttack, $entry.comp_attack_ms),
+            (DynamicsParam::CompRelease, $entry.comp_release_ms),
+            (DynamicsParam::CompMakeup, $entry.comp_makeup_db),
+        ]
+    };
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SceneEntry {
@@ -241,6 +261,16 @@ struct SceneInputEntry {
     buses: Option<Vec<String>>,
     gate: Option<f32>,
     comp: Option<f32>,
+    gate_threshold_db: Option<f32>,
+    gate_range_db: Option<f32>,
+    gate_attack_ms: Option<f32>,
+    gate_hold_ms: Option<f32>,
+    gate_release_ms: Option<f32>,
+    comp_threshold_db: Option<f32>,
+    comp_ratio: Option<f32>,
+    comp_attack_ms: Option<f32>,
+    comp_release_ms: Option<f32>,
+    comp_makeup_db: Option<f32>,
     automix: Option<bool>,
     #[serde(default)]
     sends: Vec<SendEntry>,
@@ -378,19 +408,7 @@ impl InputEntry {
     /// The own values of its gate and compressor, those it does not name where its knobs have
     /// them; none when it names none.
     fn own(&self, what: &str) -> Result<OwnDynamics, ProfileError> {
-        let named = [
-            (DynamicsParam::GateThreshold, self.gate_threshold_db),
-            (DynamicsParam::GateRange, self.gate_range_db),
-            (DynamicsParam::GateAttack, self.gate_attack_ms),
-            (DynamicsParam::GateHold, self.gate_hold_ms),
-            (DynamicsParam::GateRelease, self.gate_release_ms),
-            (DynamicsParam::CompThreshold, self.comp_threshold_db),
-            (DynamicsParam::CompRatio, self.comp_ratio),
-            (DynamicsParam::CompAttack, self.comp_attack_ms),
-            (DynamicsParam::CompRelease, self.comp_release_ms),
-            (DynamicsParam::CompMakeup, self.comp_makeup_db),
-        ];
-        own_values(what, named, self.gate, self.comp)
+        own_values(what, own_named!(self), self.gate, self.comp)
     }
 
     /// Its de-esser, with both numbers checked.
@@ -576,12 +594,21 @@ fn scene_input(
                 .map_err(|why| ProfileError(format!("{place}: {why}")))?;
         }
     }
+    // Over the knobs the scene names, else over their start: what a scene brings must not hang on
+    // what was there before it.
+    let own = own_values(
+        &place,
+        own_named!(input),
+        input.gate.unwrap_or(0.0),
+        input.comp.unwrap_or(0.0),
+    )?;
     if input.gain_db.is_none()
         && input.pan.is_none()
         && input.mute.is_none()
         && routed.is_none()
         && input.gate.is_none()
         && input.comp.is_none()
+        && own == OwnDynamics::default()
         && input.automix.is_none()
         && input.sends.is_empty()
     {
@@ -596,6 +623,7 @@ fn scene_input(
         buses: routed,
         gate: input.gate,
         comp: input.comp,
+        own,
         automix: input.automix,
         sends: scene_sends,
     })
@@ -1264,6 +1292,7 @@ fn render_scene(text: &mut String, spec: &RouteSpec, scene: &SceneSpec) {
                 let _ = writeln!(text, "{key} = {amount}");
             }
         }
+        render_own(text, &input.own);
         if let Some(buses) = &input.buses {
             let names: Vec<String> = buses
                 .iter()
@@ -2519,6 +2548,7 @@ mod tests {
                         buses: Some(vec![0, 1]),
                         gate: None,
                         comp: None,
+                        own: OwnDynamics::default(),
                         automix: None,
                         sends: Vec::new(),
                     }],
@@ -2545,6 +2575,33 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_scene_brings_own_values_of_gate_and_compressor() {
+        let with = |keys: &str| scenes_with("input = 2", &format!("input = 2\n{keys}"));
+        let spec = parse(&with("gate = 3\ngate_hold_ms = 300\ncomp_ratio = 4\n")).expect("valid");
+        let change = &spec.scenes[0].inputs[0];
+        let (gate, comp) = (change.own.gate, change.own.comp);
+        assert_eq!(
+            gate,
+            Some(pult_core::GateParams {
+                hold_ms: 300.0,
+                ..pult_core::GateParams::simple(3.0)
+            }),
+            "the others from the knob of the scene"
+        );
+        assert_eq!(
+            comp,
+            Some(pult_core::CompressorParams {
+                ratio: 4.0,
+                ..pult_core::CompressorParams::default()
+            }),
+            "it names no knob"
+        );
+        assert_eq!(parse(&render(&spec)).expect("written"), spec);
+        let why = parse(&with("comp_ratio = 0.5\n")).expect_err("out of range");
+        assert!(why.to_string().contains("input 2"), "{why}");
     }
 
     #[test]

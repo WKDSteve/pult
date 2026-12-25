@@ -565,6 +565,9 @@ pub struct SceneInput {
     pub gate: Option<f32>,
     /// Its compressor as one knob. Goes along its own times, not the scene's.
     pub comp: Option<f32>,
+    /// The own values it gives gate and compressor beside their knobs; a part it gives some has
+    /// its knob where the scene names it, else at 0.
+    pub own: pult_core::own_values::OwnDynamics,
     /// Takes it into the automixer or out of it.
     pub automix: Option<bool>,
     /// The sends it sets; the crossings it does not name stay as they are.
@@ -701,6 +704,7 @@ impl RouteSpec {
                     .into_iter()
                     .flatten()
                     .all(|amount| pult_core::view::check_amount("", amount).is_ok())
+                && change.own.checked().is_ok()
         }) && scene
             .buses
             .iter()
@@ -2612,6 +2616,20 @@ mod tests {
             );
             assert!(invalid(&scene).contains("does not fit"), "{amount}");
         }
+        let mut own = pult_core::own_values::OwnDynamics::default();
+        own.apply(
+            pult_core::own_values::DynamicsParam::CompRatio.change(99.0),
+            0.0,
+            0.0,
+        );
+        let scene = with_scene(
+            SceneInput {
+                own,
+                ..SceneInput::default()
+            },
+            SceneBus::default(),
+        );
+        assert!(invalid(&scene).contains("does not fit"));
         let mut sharp = route(vec![InputSpec::new("a", 0.0, vec![0])], 1);
         sharp.buses[0].eq[2].q = 50.0;
         assert!(invalid(&sharp).contains("bus A1, band 3: the q of a band must be 0.1 to 10"));

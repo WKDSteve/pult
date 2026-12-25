@@ -1226,15 +1226,17 @@ impl Running {
 
 /// What a scene changes of the gate and the compressor of an input, in its controls and its spec.
 fn scene_dynamics(change: &SceneInput, controls: &InputControls, spec: &mut InputSpec) {
-    if let Some(amount) = change.gate {
-        controls.gate.set_simple(amount);
+    // Own values bring their knob along: what the scene does not name of it is 0.
+    let brings = |knob: Option<f32>, own: bool| knob.or(own.then_some(0.0));
+    if let Some(amount) = brings(change.gate, change.own.gate.is_some()) {
         spec.gate = amount;
-        spec.own.give_back(true);
+        spec.own.gate = change.own.gate;
+        controls.gate.set_from(spec.gate, spec.own.gate);
     }
-    if let Some(amount) = change.comp {
-        controls.compressor.set_simple(amount);
+    if let Some(amount) = brings(change.comp, change.own.comp.is_some()) {
         spec.comp = amount;
-        spec.own.give_back(false);
+        spec.own.comp = change.own.comp;
+        controls.compressor.set_from(spec.comp, spec.own.comp);
     }
 }
 

@@ -4,7 +4,7 @@
 use std::f32::consts::TAU;
 
 use pult_core::control::{Command, Target};
-use pult_core::own_values::{DynamicsParam, REPLACED};
+use pult_core::own_values::{DynamicsParam, OwnDynamics, REPLACED};
 use pult_engine::{Offline, profile};
 
 const RATE: u32 = 48_000;
@@ -143,6 +143,56 @@ fn own_values_of_a_profile_act_from_the_start() {
         0.0,
         "the knob alone lets it in"
     );
+}
+
+#[test]
+fn scenes_go_to_own_values_and_back_exactly() {
+    let text = format!(
+        "{PROFILE}gate = 2\ncomp = 4\ncomp_ratio = 7.3\n\n\
+         [[scene]]\nname = \"eigene\"\n[[scene.input]]\ninput = 1\ngate_threshold_db = -33.3\n\
+         comp = 1\ncomp_makeup_db = 5.7\n\n\
+         [[scene]]\nname = \"regler\"\n[[scene.input]]\ninput = 1\ngate = 2\ncomp = 4\n"
+    );
+    let spec = profile::parse(&text).expect("the profile is valid");
+    let mut route = Route {
+        offline: Offline::new(&spec, RATE, 1).expect("the route builds"),
+        phase: 0.0,
+    };
+    let now = |route: &mut Route| {
+        let input = &route.offline.running().current().inputs[0];
+        (input.gate, input.comp, input.own)
+    };
+    let of = |scene: usize| spec.scenes[scene].inputs[0].own;
+    let own = (0.0, 1.0, of(0));
+    assert!(own.2.gate.is_some() && own.2.comp.is_some());
+
+    route.apply(&Command::Scene("eigene".to_owned()));
+    assert_eq!(now(&mut route), own, "whatever was there before");
+    // It is heard too: -34 dB is under the threshold of the scene, over that of the knob.
+    route.play(0.02, 1000);
+    assert_eq!(peak(&route.play(0.02, 100)), 0.0);
+
+    route.apply(&Command::Scene("regler".to_owned()));
+    let knobs = (2.0, 4.0, OwnDynamics::default());
+    assert_eq!(
+        now(&mut route),
+        knobs,
+        "the values of the other scene are gone"
+    );
+    route.play(0.02, 200);
+    assert!(peak(&route.play(0.02, 100)) > 0.01);
+
+    // A knob turned meanwhile replaces them, and the scene brings them back.
+    route.apply(&Command::Scene("eigene".to_owned()));
+    let said = route.apply(&Command::Comp(0, 9.0));
+    assert!(said.contains(REPLACED.trim()), "{said}");
+    route.apply(&Command::Scene("eigene".to_owned()));
+    assert_eq!(now(&mut route), own);
+
+    // Recall-safe, it keeps what it has.
+    route.apply(&Command::Safe(Target::Input(0), true));
+    route.apply(&Command::Scene("regler".to_owned()));
+    assert_eq!(now(&mut route), own);
 }
 
 #[test]
