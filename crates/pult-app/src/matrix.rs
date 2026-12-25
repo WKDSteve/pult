@@ -3,8 +3,8 @@
 //! click puts it back to 0 dB) and a PRE button that takes it before the input's fader.
 
 use eframe::egui::{
-    Align2, Button, CornerRadius, Frame, Margin, Pos2, Rect, Response, RichText, ScrollArea, Sense,
-    Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2,
+    Align2, Button, CornerRadius, Frame, Margin, Pos2, Rect, Response, RichText, Role, ScrollArea,
+    Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 use pult_core::view::{Action, InputView, MixerView, SourceKind};
 
@@ -12,7 +12,7 @@ use crate::binding::{Binding, Value};
 use crate::theme::Theme;
 use crate::widgets::badge::{elided, show_elided};
 use crate::widgets::dial::{Dial, dial};
-use crate::widgets::strip::format_rate;
+use crate::widgets::strip::{PROGRAM_HINT, format_rate};
 
 const NAME_WIDTH: f32 = 230.0;
 const CELL_WIDTH: f32 = 96.0;
@@ -216,13 +216,19 @@ fn row_head(ui: &Ui, rect: Rect, row: usize, input: &InputView) {
         format!("{kind} · missing")
     };
     let detail_y = rect.top() + 5.0 + name_height + 7.0;
-    painter.text(
+    let shown = painter.text(
         pos2(rect.left() + 4.0, detail_y),
         Align2::LEFT_CENTER,
-        detail,
+        &detail,
         Theme::label_font(9.5),
         if input.present { p.text_faint } else { p.mute },
     );
+    if input.kind == SourceKind::Program {
+        let id = ui.scope_id().with(("kind", row));
+        let response = ui.interact(shown, id, Sense::hover());
+        response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &detail));
+        response.on_hover_text(PROGRAM_HINT);
+    }
     let bar = Rect::from_min_size(
         pos2(rect.left() + 86.0, detail_y - BAR_SIZE[1] / 2.0),
         vec2(BAR_SIZE[0], BAR_SIZE[1]),

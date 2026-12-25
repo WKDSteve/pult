@@ -9,5 +9,6 @@ return {
     { ask = "pult run --from app:Spotify --to <your speakers>: you hear Spotify through pult, and no other program?" },
     { ask = "Spotify closed and started again while pult runs: its sound comes back without restarting pult?" },
     { ask = '--from "app:*spotify*" (a pattern) finds the same program?' },
+    { ask = "point at APP under the name of the input and follow the hint (Windows volume mixer, another output device): you hear the program once, only through pult, and its meter still moves?" },
   },
 }
