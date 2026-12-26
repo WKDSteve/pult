@@ -24,7 +24,9 @@ usage: pult-app [PROFILE | --demo | --tray]
             opened last), no window and no device; it proves no render
   --uninstall
             (Windows) remove the install this program is part of, as Settings > Apps does;
-            it asks first, in a window (--yes: no question and no window)
+            it asks first, in a window (--yes: no question and no window);
+            [--allow-elevated] [--start-menu-dir <DIR>] [--desktop-dir <DIR>]
+            [--registry-root HKCU:\\<KEY>] as for `pult install`
 
 Without an argument the profile opened last starts again; before the first one the window
 says how to start. Whether pult starts on signing in, in the tray or with the window open, is
@@ -241,6 +243,22 @@ mod tests {
 
     fn args(list: &[&str]) -> Result<Start, String> {
         parse(list.iter().map(|s| (*s).to_owned()))
+    }
+
+    /// The kit reads these beside `--uninstall` (appkit-uninstall), not [`parse`].
+    #[test]
+    fn the_usage_names_every_option_of_uninstall() {
+        let entry = USAGE.split("\n  --uninstall").nth(1).unwrap();
+        let entry = entry.split("\n\n").next().unwrap();
+        for option in [
+            "--yes",
+            "--allow-elevated",
+            "--start-menu-dir",
+            "--desktop-dir",
+            "--registry-root",
+        ] {
+            assert!(entry.contains(option), "{option}: {entry}");
+        }
     }
 
     #[test]
