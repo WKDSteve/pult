@@ -51,7 +51,9 @@ USAGE:
     pult clicks <FILE.wav> [--freq <HZ>] [--quiet <S>] [--skip <S>] [--until <S>]
     pult roundtrip --to <OUTPUT> --from <INPUT|out:OUTPUT> [--count <N>] [--gap-ms <MS>]
                    [--gain-db <DB>] [--keep <FILE.wav>]
-    pult install [--no-path] [--desktop-shortcut] [--install-dir <DIR>]
+    pult install [--no-path] [--desktop-shortcut] [--install-dir <DIR>] [--payload <DIR>]
+                 [--start-menu-dir <DIR>] [--desktop-dir <DIR>] [--registry-root HKCU:\\<KEY>]
+                 [--allow-elevated]
               (Windows: installs the unpacked release zip this program lies in, for the current
               user; remove it in Settings > Apps)
     pult command install [--no-path]    pult command remove
@@ -740,6 +742,26 @@ mod tests {
         assert_eq!(parse(["--version".to_owned()]), Ok(Command::Version));
         assert!(parse(["devices".to_owned(), "x".to_owned()]).is_err());
         assert!(parse(["mix".to_owned()]).is_err());
+    }
+
+    #[test]
+    fn the_usage_names_every_option_of_install() {
+        let entry = USAGE.split("pult install ").nth(1).unwrap();
+        let entry = entry.split("(Windows:").next().unwrap();
+        for option in [
+            "--payload",
+            "--install-dir",
+            "--start-menu-dir",
+            "--desktop-dir",
+            "--registry-root",
+        ] {
+            assert!(words(&format!("install {option} x")).is_ok(), "{option}");
+            assert!(entry.contains(&format!("[{option} ")), "{option}: {entry}");
+        }
+        for option in ["--desktop-shortcut", "--no-path", "--allow-elevated"] {
+            assert!(words(&format!("install {option}")).is_ok(), "{option}");
+            assert!(entry.contains(&format!("[{option}]")), "{option}: {entry}");
+        }
     }
 
     #[test]
