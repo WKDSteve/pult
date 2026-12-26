@@ -259,7 +259,7 @@ automix <input> on|off
                      take a microphone into the automixer; automix <input> weight <dB>,
                      -12 to 12, gives it priority
 send <input> <bus> <dB>
-                     the level of that crossing, -60 to 12 (send 2 B1 -6): a mix of its own
+                     the level of that crossing, -96 to 24 (send 2 B1 -6): a mix of its own
                      per bus; send <input> <bus> pre|post takes it before or after the fader
 vca <name> <dB>      the fader of a VCA group of the profile (vca drums -6): its members play that
                      much louder or quieter, their own faders stay; vca <name> mute|unmute
@@ -1166,6 +1166,14 @@ mod tests {
     const INPUTS: [&str; 3] = ["CABLE Output", "Analogue 1 + 2", "Spotify.exe"];
     const BUSES: [&str; 2] = ["A1", "B2"];
     const NO_LABELS: [&str; 2] = ["", ""];
+
+    #[test]
+    fn the_help_names_the_range_a_send_takes() {
+        let (low, high) = crate::view::GAIN_RANGE_DB;
+        let send = HELP.split("send <input> <bus> <dB>").nth(1).unwrap();
+        let range = format!("level of that crossing, {low} to {high} ");
+        assert!(send.contains(&range), "{range}");
+    }
 
     fn ok(line: &str) -> Command {
         parse(line, &INPUTS, &BUSES, &NO_LABELS).expect(line)
