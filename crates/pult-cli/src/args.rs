@@ -71,6 +71,7 @@ USAGE:
     pult eq <BUS> on|off    pult eq <BUS> <BAND> gain|freq|q|kind <VALUE>
     pult limit <BUS> on|off    pult limit <BUS> <DB>    pult limit <BUS> look <MS>
     pult route <INPUT> <BUS>      pult unroute <INPUT> <BUS>
+    pult send <INPUT> <BUS> <DB> [over <MS>]    pult send <INPUT> <BUS> pre|post
     pult scene <NAME>       pult scenes
     pult safe <TARGET> on|off
     pult vca <NAME> <DB> [over <MS>]    pult vca <NAME> mute|unmute
@@ -1081,5 +1082,20 @@ mod tests {
         assert!(run(&["--from", "a", "--to", "x", "--loud"]).is_err());
         assert!(run(&["--from", "a", "--to", "x", "--log"]).is_err());
         assert!(run(&["--from", "a", "--to", "x", "--log", "a", "--log", "b"]).is_err());
+    }
+
+    #[test]
+    fn the_usage_names_every_command_for_the_running_pult() {
+        for word in [
+            "gain", "mute", "unmute", "solo", "unsolo", "pan", "gate", "comp", "eq", "limit",
+            "route", "unroute", "send", "scene", "vca", "safe",
+        ] {
+            let args = [word, "x"].map(String::from);
+            assert!(
+                matches!(parse(args), Ok(Command::Remote(Remote::Line(_)))),
+                "{word}"
+            );
+            assert!(USAGE.contains(&format!("pult {word} <")), "{word}");
+        }
     }
 }
