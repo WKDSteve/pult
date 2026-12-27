@@ -157,7 +157,7 @@ jobs:
           pattern: release-*
           path: dist
           merge-multiple: true
-      - uses: WKDSteve/appkit/release-kit/publish@7c0dc5c44e4841179970e62a90e498bfa3ed7664 # v0.123.0
+      - uses: WKDSteve/appkit/release-kit/publish@56c7f16cf2f98920f7ae90f6981bc0d7d874d1af # v0.124.0
         with:
           token: ${{ github.token }}
           tag: ${{ github.ref_name }}
