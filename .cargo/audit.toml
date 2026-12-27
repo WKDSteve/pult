@@ -3,6 +3,10 @@
 
 [advisories]
 ignore = [
+    # RUSTSEC-2026-0724: zbus 5, Linux only, local denial of service; until 2027-01-31, approved by the owner.
+    # It enters only on Linux, through accesskit_unix and ksni.
+    # Task: tasks-desktop/zbus-6-in-den-tauri-plugins-ausnahmen-in-deny-toml-entfernen.
+    "RUSTSEC-2026-0724",
     # zvariant, zvariant_derive, zbus_names: unmaintained (2026-10-16). Linux only:
     # eframe -> egui-winit -> accesskit_winit -> accesskit_unix (AT-SPI over D-Bus), tray-icon -> ksni.
     "RUSTSEC-2026-0370",
