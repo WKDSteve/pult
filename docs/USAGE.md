@@ -470,6 +470,7 @@ pult run --profile meinprofil.toml --log abend.csv
   ```
 - **VCA-Gruppen:** `[[vca]]` legt einen Fader über mehrere Eingänge und Busse, siehe unten.
 - **Szenen:** `[[scene]]` benennt einen Zustand des Mischpults, siehe unten.
+- **Ereignisse:** `[[event]]` sagt, was von selbst passiert, wenn ein Gerät oder Programm kommt oder geht, siehe unten.
 - **Tippfehler:** Unbekannte Schlüssel, Werte außerhalb der Bereiche und Busse, die es nicht gibt, sind Fehler mit
   Zeilenangabe; pult startet dann nicht.
 
@@ -565,6 +566,42 @@ Die letzte Zeile ist wichtig: Geschützt sind die eigenen Einstellungen eines Zu
 Mitglied ist, wird er trotzdem mit ihr lauter, leiser oder stumm. Soll auch das nicht sein, mach die VCA selbst
 recall-safe.
 
+### Ereignisse
+
+Ein Ereignis tut etwas von selbst, ohne dass jemand davor sitzt: Das Mikrofon fällt aus, und pult wechselt zu einer Szene;
+das Spiel startet, und die Musik wird leiser. Ohne `events_on = true` oben im Profil passiert nichts davon.
+
+```toml
+events_on = true             # oben im Profil, vor der ersten Tabelle; Standard false
+
+[[event]]
+when = "device_lost"         # oder device_back, program_start, program_end
+of = 1                       # optional: Nummer des Eingangs oder Name eines Busses ("A1")
+scene = "abend"              # entweder eine Szene ...
+
+[[event]]
+when = "program_start"
+of = 2                       # ein Eingang mit process = "..."
+target = "input/1"           # ... oder eine Einstellung eines Ziels: "input/1", "bus/A1", "vca/Band"
+gain_db = -12                # entweder gain_db oder mute = true bzw. false
+ramp_ms = 500                # optional, nur mit gain_db
+```
+
+- **Auslöser:** `device_lost` und `device_back` gelten für die Geräte von Eingängen und Bussen, `program_start` und
+  `program_end` für Programme, die im Profil als Eingang stehen. Ohne `of` zählt jedes Gerät bzw. jedes Programm. Ein Bus,
+  der auf seinem Ersatzgerät weiterspielt, hat sein eigenes Gerät verloren. Was beim Start der Route schon fehlt, löst
+  nichts aus, erst sein Kommen.
+- **Aktionen:** genau eine je Ereignis, und nur Szene, Mute oder Gain; mehrere Ereignisse mit demselben Auslöser laufen in
+  der Reihenfolge des Profils. Alles andere, auch Speichern, Beenden und Programme starten, lehnt pult schon beim Laden ab.
+- **Zurück geht nichts von selbst:** Soll der alte Stand wiederkommen, nennt ihn ein zweites Ereignis (`device_back`,
+  `program_end`).
+- **Wackelkontakt:** Die erste Änderung wirkt sofort. Kommt oder geht dasselbe Gerät danach innerhalb von 5 Sekunden wieder,
+  wartet pult, bis es 5 Sekunden lang gleich bleibt, und handelt dann nur, wenn der Stand ein anderer ist als zuletzt.
+- **Verlauf:** Jede Aktion steht mit ihrem Auslöser da: `event: [1] Mikrofon is gone -> scene abend over 500 ms`.
+- **Schalter:** im Lauf `events on` und `events off`, im Fenster **AUTO** in der Kopfzeile (nur, wenn das Profil Ereignisse
+  hat), von außen und vom MIDI-Controller `events`. Was geschah, solange sie aus waren, wird nicht nachgeholt. `save`
+  schreibt die Stellung ins Profil.
+
 ## 6. Ton einzelner Programme
 
 Statt eines Geräts kann ein Eingang der Ton eines laufenden Programms sein (Prozess-Loopback, ab Windows 10 Version
@@ -642,6 +679,7 @@ Unter der Statuszeile steht eine Eingabezeile (`> `). Dort nimmt pult Befehle an
 | `vca <Name> <dB> [over <ms>]`, `vca <Name> mute`, `vca <Name> unmute` | Fader bzw. Mute einer VCA-Gruppe des Profils (siehe 5.) |
 | `safe <Ziel> on`, `safe <Ziel> off`, `vca <Name> safe on` | recall-safe: Szenen lassen den Zug bzw. die VCA aus (siehe 5.) |
 | `scene <Name>`, `scenes` | zu einer Szene des Profils wechseln (siehe 5.), die Szenen auflisten |
+| `events on`, `events off` | die Ereignisse des Profils handeln lassen oder nicht (siehe 5.) |
 | `limit <Bus> on`, `limit <Bus> off` | den Limiter eines Busses ein- oder ausschalten |
 | `limit <Bus> <dB>`, `limit <Bus> look <ms>` | seine Decke (`limit A1 -3`) und seine Vorschau (`limit A1 look 2`, siehe 5.) |
 | `delay <Bus> <ms>`, `delay <Bus> off` | die Verzögerung eines Busses, 0 bis 250 ms (an einem Eingang die des Kanalzugs) |
@@ -688,7 +726,7 @@ pult show
 | `pult stop` | die Route beenden, wie Enter in ihr oder Beenden im Fenster; läuft keine, ist das kein Fehler |
 | `pult start` | das Fenster starten, außer es läuft schon eine Route; `pult start --open` zeigt danach die Fernbedienung |
 
-- **Nur in der Eingabezeile:** `polarity`, `hpf`, `lpf`, `delay`, `width`, `duck`, `sidechain`, `deess`, `mb`, `mix`, `rec`, `dim`, `talkback`, `talk`, `pfl`, `monitor` und `automix` nimmt `pult <Befehl>` nicht an.
+- **Nur in der Eingabezeile:** `polarity`, `hpf`, `lpf`, `delay`, `width`, `duck`, `sidechain`, `deess`, `mb`, `mix`, `rec`, `dim`, `talkback`, `talk`, `pfl`, `events`, `monitor` und `automix` nimmt `pult <Befehl>` nicht an.
 - **Eingänge** findet pult über die Nummer, einen eindeutigen Teil des Namens oder des Labels. Anführungszeichen sind
   nicht nötig: `pult mute Analogue 1` und `pult mute "Analogue 1"` meinen dasselbe.
 - **Ende:** 0 hat geklappt; 1 kein pult läuft oder es hat abgelehnt; 2 die Wörter passen nicht. Der Grund steht auf stderr.

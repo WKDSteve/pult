@@ -246,6 +246,7 @@ fn showcase(t: f64) -> MixerView {
         midi: None,
         talk: false,
         pfl: false,
+        events_on: None,
     }
 }
 

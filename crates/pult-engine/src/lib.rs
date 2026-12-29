@@ -18,6 +18,7 @@
 mod alarm;
 mod convert;
 mod desk;
+mod events;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod ffi;
@@ -57,6 +58,7 @@ use pult_core::{
 };
 
 pub use desk::EngineDesk;
+pub use events::{EventAction, EventSpec, EventTarget, Trigger};
 pub use offline::Offline;
 pub use presence::{APP_INSTANCE, Presence};
 use process::PROCESS_CHANNELS;
@@ -662,6 +664,10 @@ pub struct RouteSpec {
     pub vcas: Vec<VcaSpec>,
     /// The folder recordings go to, as a full path; `None` for `pult` in the user's music.
     pub record_dir: Option<String>,
+    /// What it does by itself when a device or a program comes or goes.
+    pub events: Vec<EventSpec>,
+    /// Whether [`Self::events`] act; a profile has to say so.
+    pub events_on: bool,
 }
 
 impl RouteSpec {
@@ -1049,6 +1055,13 @@ pub enum Change {
         /// The input or bus.
         label: String,
     },
+    /// An event of the profile did something.
+    Event {
+        /// Because its device or program is there again; else because it is gone.
+        here: bool,
+        /// What set it off and what it did.
+        what: String,
+    },
 }
 
 impl fmt::Display for Change {
@@ -1066,6 +1079,7 @@ impl fmt::Display for Change {
                 write!(f, "{label}: {device} plays instead until it is back")
             }
             Self::Recording { reason } => f.write_str(reason),
+            Self::Event { what, .. } => write!(f, "event: {what}"),
             Self::NoBackup { reason } => write!(f, "{reason}; it plays without a backup"),
             Self::Slow { label } => write!(
                 f,
@@ -1109,6 +1123,8 @@ pub struct Running {
     talk: bool,
     /// Rings when an audio device comes or goes, so a lost one is looked for at once.
     alarm: alarm::Alarm,
+    /// Who was there at the last look, for the events of the profile.
+    watch: events::Watch,
 }
 
 /// How long a route waits at its end for a bus to fade out: a bus whose device stalls must not
@@ -1237,6 +1253,7 @@ impl Running {
             }
         }
         changes.extend(self.ended_recordings());
+        changes.extend(self.run_events(now));
         changes
     }
 
@@ -2123,6 +2140,7 @@ pub fn start(spec: &RouteSpec) -> Result<Running, Error> {
         dim: vec![false; spec.buses.len()],
         talk: false,
         alarm: alarm::Alarm::watching(),
+        watch: events::Watch::default(),
     };
     running.apply_monitors();
     open_all(&mut running, &opening)?;
@@ -2608,6 +2626,8 @@ mod tests {
             pfl: false,
             vcas: Vec::new(),
             record_dir: None,
+            events: Vec::new(),
+            events_on: false,
         }
     }
 

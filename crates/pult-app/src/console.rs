@@ -167,6 +167,8 @@ const HEADER_DROPOUTS: f32 = 125.0;
 const HEADER_RUNTIME: f32 = 125.0;
 const HEADER_RUNNING: f32 = 70.0;
 const HEADER_REC: f32 = 60.0;
+/// The switch of the events, on the right side of a route that has some.
+const HEADER_EVENTS: f32 = 68.0;
 /// The shortest and the longest a profile's name gets; all of it shows on hover.
 const PROFILE_MIN: f32 = 60.0;
 const PROFILE_MAX: f32 = 160.0;
@@ -213,7 +215,8 @@ fn header_bar(ui: &mut Ui, view: &MixerView, state: &mut ConsoleState, actions: 
     let recorded = view.buses.iter().filter(|bus| bus.recording.is_some());
     let recorded = recorded.count();
     let rec_room = if recorded > 0 { HEADER_REC } else { 0.0 };
-    let left = HeaderLeft::at(ui.available_width() - rec_room);
+    let event_room = view.events_on.map_or(0.0, |_| HEADER_EVENTS);
+    let left = HeaderLeft::at(ui.available_width() - rec_room - event_room);
     ui.horizontal_centered(|ui| {
         // Word mark: a small lit square and the name.
         let (dot, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
@@ -292,6 +295,7 @@ fn header_bar(ui: &mut Ui, view: &MixerView, state: &mut ConsoleState, actions: 
             ui.label(RichText::new("METER").size(9.5).color(p.text_faint));
             ui.add_space(8.0);
             solo_point(ui, view, actions);
+            event_switch(ui, view, actions);
             scene_menu(ui, view, actions);
             for (tab, name) in [
                 (Tab::Events, "Events"),
@@ -327,6 +331,19 @@ fn solo_point(ui: &mut Ui, view: &MixerView, actions: &mut Vec<Action>) {
         actions.push(Action::Pfl { on: pfl });
     }
     ui.label(RichText::new("SOLO").size(9.5).color(p.text_faint));
+    ui.add_space(8.0);
+}
+
+/// Whether the events of the profile act, if it has any.
+fn event_switch(ui: &mut Ui, view: &MixerView, actions: &mut Vec<Action>) {
+    let Some(mut on) = view.events_on else {
+        return;
+    };
+    let size = vec2(52.0, 22.0);
+    let hint = "Let the events of the profile act";
+    if toggle(ui, &mut on, "AUTO", hint, Role::Assign, size).changed() {
+        actions.push(Action::Events { on });
+    }
     ui.add_space(8.0);
 }
 

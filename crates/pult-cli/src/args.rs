@@ -514,6 +514,8 @@ fn parse_run(mut args: impl Iterator<Item = String>) -> Result<RunSpec, UsageErr
             pfl: false,
             vcas: Vec::new(),
             record_dir: None,
+            events: Vec::new(),
+            events_on: false,
         }),
         log,
     })
@@ -853,6 +855,8 @@ mod tests {
                     pfl: false,
                     vcas: Vec::new(),
                     record_dir: None,
+                    events: Vec::new(),
+                    events_on: false,
                 }),
                 log: Some(PathBuf::from("abend.csv")),
             }))

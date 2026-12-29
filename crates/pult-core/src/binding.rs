@@ -224,6 +224,8 @@ pub enum Binding {
     Talk,
     /// Whether solo on a monitor bus listens before the fader (PFL) instead of after it: `pfl`.
     Pfl,
+    /// Whether the events of the profile act: `events`.
+    Events,
     /// A parameter of a VCA: `vca/<name>/gain`, `vca/<name>/mute`.
     Vca(usize, VcaParam),
 }
@@ -322,6 +324,7 @@ impl Binding {
         match address {
             "talk" => return Ok(Self::Talk),
             "pfl" => return Ok(Self::Pfl),
+            "events" => return Ok(Self::Events),
             _ => {}
         }
         // A bus name may hold a slash: it is all between the input or kind and the parameter.
@@ -494,6 +497,7 @@ impl Binding {
             Self::SendPre { input: i, bus: b } => format!("sendpre/{}/{}", input(i)?, bus(b)?),
             Self::Talk => "talk".to_owned(),
             Self::Pfl => "pfl".to_owned(),
+            Self::Events => "events".to_owned(),
             Self::Vca(index, param) => {
                 let param = match param {
                     VcaParam::Gain => "gain",
@@ -591,6 +595,7 @@ impl Binding {
             }
             Self::Talk => Value::Switch(view.talk),
             Self::Pfl => Value::Switch(view.pfl),
+            Self::Events => Value::Switch(view.events_on == Some(true)),
             Self::Vca(index, param) => {
                 let vca = view.vcas.get(index)?;
                 match param {
@@ -758,6 +763,7 @@ impl Binding {
                 Action::VcaMute { vca, muted }
             }
             (Self::Pfl, Value::Switch(on)) => Action::Pfl { on },
+            (Self::Events, Value::Switch(on)) => Action::Events { on },
             (Self::Input(input, InputParam::Eq), Value::Switch(on)) => {
                 Action::InputEq { input, on }
             }
@@ -861,6 +867,7 @@ impl Binding {
             Self::Bus(index, BusParam::DimLevel) => format!("{} dim level", bus(index)),
             Self::Talk => "talk".to_owned(),
             Self::Pfl => "solo before the fader".to_owned(),
+            Self::Events => "events".to_owned(),
             Self::Bus(index, BusParam::Comp) => format!("{} compressor", bus(index)),
             Self::Bus(index, BusParam::CompMix) => format!("{} compressor mix", bus(index)),
             Self::Bus(index, BusParam::CompHpf) => {

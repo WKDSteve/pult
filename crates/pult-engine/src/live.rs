@@ -178,6 +178,7 @@ impl Running {
             | Command::InputLimit(..) => self.input_eq(command),
             Command::Talk(on) => Ok(self.talk(*on)),
             Command::Pfl(on) => Ok(self.pfl(*on)),
+            Command::Events(on) => Ok(self.switch_events(*on)),
             Command::BusComp(bus, amount) => self.bus_comp(*bus, Some(*amount), None, None),
             Command::BusCompMix(bus, percent) => self.bus_comp(*bus, None, Some(*percent), None),
             Command::BusCompHpf(bus, hz) => self.bus_comp(*bus, None, None, Some(*hz)),
@@ -1248,6 +1249,9 @@ impl Running {
             lines.push(line);
         }
         lines.extend(self.vca_lines());
+        if self.events_on().is_some() {
+            lines.push(self.events_line());
+        }
         lines
     }
 }

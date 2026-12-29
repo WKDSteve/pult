@@ -290,14 +290,17 @@ fn no_control_says(target: &str) -> String {
 }
 
 impl Param {
+    fn scene(name: &str, view: &MixerView) -> Result<Self, String> {
+        let mut scenes = view.scenes.iter();
+        scenes
+            .find(|scene| scene.eq_ignore_ascii_case(name))
+            .map(|scene| Self::Scene(scene.clone()))
+            .ok_or_else(|| format!("no scene \"{name}\""))
+    }
+
     fn of(target: &str, view: &MixerView) -> Result<Self, String> {
         if let Some(name) = target.strip_prefix(SCENE_PREFIX) {
-            return view
-                .scenes
-                .iter()
-                .find(|scene| scene.eq_ignore_ascii_case(name))
-                .map(|scene| Self::Scene(scene.clone()))
-                .ok_or_else(|| format!("no scene \"{name}\""));
+            return Self::scene(name, view);
         }
         let binding = Binding::parse(target, view).map_err(|e| e.to_string())?;
         Ok(match binding {
@@ -386,6 +389,7 @@ impl Param {
             | Binding::SendPre { .. }
             | Binding::Talk
             | Binding::Pfl
+            | Binding::Events
             | Binding::Vca(_, VcaParam::Mute | VcaParam::Safe) => Self::Switch(binding),
             Binding::Input(_, InputParam::Meter) | Binding::Bus(_, BusParam::Meter) => {
                 return Err(format!("{target} can only be read"));

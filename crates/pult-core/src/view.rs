@@ -52,6 +52,8 @@ pub struct MixerView {
     /// Solo on a monitor bus listens before the fader (PFL): a soloed input is heard there at
     /// unity, whatever its fader, mute, send and routing say. False: after them (AFL).
     pub pfl: bool,
+    /// Whether the events of the profile act; `None` when it has none.
+    pub events_on: Option<bool>,
 }
 
 /// Range of the dim level of a bus in dB: how far its dim switch turns it down.
@@ -439,6 +441,11 @@ pub enum EventKind {
     Slow,
     /// The recording of a bus ended by itself.
     Recording,
+    /// An event of the profile did something.
+    Acted {
+        /// Because its device or program is there again; else because it is gone.
+        here: bool,
+    },
 }
 
 /// Something that happened to a device, as one line.
@@ -644,6 +651,11 @@ pub enum Action {
     /// Lets solo on a monitor bus listen before the fader (PFL) or after it (AFL).
     Pfl {
         /// Before the fader or not.
+        on: bool,
+    },
+    /// Lets the events of the profile act, or no longer.
+    Events {
+        /// Acting or not.
         on: bool,
     },
     /// Changes one setting of the multiband compressor of a bus.
@@ -1010,6 +1022,7 @@ impl FakeDesk {
                 meter_point: MeterPoint::PostFader,
                 talk: false,
                 pfl: false,
+                events_on: None,
                 inputs: vec![
                     input(
                         "CABLE Output (VB-Audio Virtual Cable)",
@@ -1246,6 +1259,10 @@ impl FakeDesk {
             Action::Pfl { on } => {
                 self.view.pfl = on;
                 Ok(vec![format!("pfl {}", on_off(on))])
+            }
+            Action::Events { on } => {
+                self.view.events_on = Some(on);
+                Ok(vec![format!("events {}", on_off(on))])
             }
             _ => Err("not for dim or talkback".to_owned()),
         }
@@ -1699,7 +1716,8 @@ impl Desk for FakeDesk {
             | Action::BusDim { .. }
             | Action::BusDimLevel { .. }
             | Action::Talk { .. }
-            | Action::Pfl { .. } => self.set_monitoring(&action),
+            | Action::Pfl { .. }
+            | Action::Events { .. } => self.set_monitoring(&action),
             Action::Send { input, bus, db, .. } => self.set_send(input, bus, Some(db), None),
             Action::SendPre { input, bus, pre } => self.set_send(input, bus, None, Some(pre)),
             Action::Route { input, bus, on } => self.set_route(input, bus, on),

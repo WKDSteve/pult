@@ -37,6 +37,7 @@
 //!                        make an input a talkback microphone: silent until `talk on`, which
 //!                        also dims the monitor buses; talk off ends it
 //! pfl on|off             solo on a monitor bus listens before the fader (PFL) or after it
+//! events on|off          let the events of the profile act, or no longer
 //! eq <target> on|off     switch the equalizer of a bus or of an input
 //! eq <target> <band> <setting> <value>
 //!                        one setting of one of its bands: gain <dB>, freq <Hz>, q <width>,
@@ -124,6 +125,8 @@ pub enum Command {
     Talk(bool),
     /// Lets solo on a monitor bus listen before the fader (PFL) or after it (AFL).
     Pfl(bool),
+    /// Lets the events of the profile act, or no longer.
+    Events(bool),
     /// Sets the compressor of a bus by its one knob, 0 (off) to 10.
     BusComp(usize, f32),
     /// Sets the mix of the compressor of a bus in percent.
@@ -240,6 +243,8 @@ talkback <input> on|off
                      opens it on its buses and dims the monitor buses; talk off ends it
 pfl on|off           solo on a monitor bus listens before the fader: a soloed input is
                      heard there whatever its fader, mute and routing say; off is AFL
+events on|off        let the events of the profile act: what it does by itself when a
+                     device goes or comes back, or a program starts or ends
 eq <target> on|off   switch the equalizer of a bus or of an input
 eq <target> <band> <setting> <value>
                      one setting of one of its 4 bands: gain <dB>, freq <Hz>, q <width>,
@@ -394,7 +399,9 @@ pub fn parse<S: AsRef<str>>(
         "vca" => vca(rest),
         "safe" => safe(rest, names),
         "monitor" => monitor(rest, names),
-        "dim" | "talkback" | "talk" | "pfl" => monitoring(&keyword.to_lowercase(), rest, names),
+        "dim" | "talkback" | "talk" | "pfl" | "events" => {
+            monitoring(&keyword.to_lowercase(), rest, names)
+        }
         "automix" => automix(rest, names),
         "mix" => bus_mix(rest, names),
         "rec" => record(rest, names),
@@ -730,8 +737,8 @@ fn automix<S: AsRef<str>>(rest: &[&str], names: Names<'_, S>) -> Result<Command,
     Ok(Command::Automix(only_input(input)?, on))
 }
 
-/// `dim <bus> on|off|<dB>`, `talkback <input> on|off`, `talk on|off` and `pfl on|off`; a bus or input may have
-/// several words.
+/// `dim <bus> on|off|<dB>`, `talkback <input> on|off`, `talk on|off`, `pfl on|off` and
+/// `events on|off`; a bus or input may have several words.
 fn monitoring<S: AsRef<str>>(
     keyword: &str,
     rest: &[&str],
@@ -741,6 +748,7 @@ fn monitoring<S: AsRef<str>>(
         "dim" => "usage: dim <bus> on|off, or dim <bus> <dB>",
         "talkback" => "usage: talkback <input> on|off",
         "pfl" => "usage: pfl on|off",
+        "events" => "usage: events on|off",
         _ => "usage: talk on|off",
     };
     let Some((value, name)) = rest.split_last() else {
@@ -751,10 +759,15 @@ fn monitoring<S: AsRef<str>>(
         "off" => Some(false),
         _ => None,
     };
-    if keyword == "talk" || keyword == "pfl" {
+    let switch = match keyword {
+        "talk" => Some(Command::Talk as fn(bool) -> Command),
+        "pfl" => Some(Command::Pfl as fn(bool) -> Command),
+        "events" => Some(Command::Events as fn(bool) -> Command),
+        _ => None,
+    };
+    if let Some(switch) = switch {
         return match on {
-            Some(on) if name.is_empty() && keyword == "talk" => Ok(Command::Talk(on)),
-            Some(on) if name.is_empty() => Ok(Command::Pfl(on)),
+            Some(on) if name.is_empty() => Ok(switch(on)),
             _ => error(usage),
         };
     }
@@ -1456,6 +1469,10 @@ mod tests {
         assert_eq!(ok("pfl on"), Command::Pfl(true));
         assert_eq!(ok("PFL off"), Command::Pfl(false));
         assert!(bad("pfl maybe").contains("usage: pfl"));
+        assert_eq!(ok("events on"), Command::Events(true));
+        assert_eq!(ok("Events off"), Command::Events(false));
+        assert!(bad("events").contains("usage: events"));
+        assert!(bad("events A1 on").contains("usage: events"));
     }
 
     #[test]

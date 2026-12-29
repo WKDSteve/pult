@@ -137,6 +137,7 @@ impl Offline {
             dim: vec![false; spec.buses.len()],
             talk: false,
             alarm: crate::alarm::Alarm::silent(),
+            watch: crate::events::Watch::default(),
         };
         running.apply_monitors();
         let outputs = spec.buses.iter().map(|_| Vec::new()).collect();

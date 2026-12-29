@@ -176,6 +176,7 @@ impl EngineDesk {
             }
             Action::Talk { on } => Ok(self.running.talk(on)),
             Action::Pfl { on } => Ok(self.running.pfl(on)),
+            Action::Events { on } => Ok(self.running.switch_events(on)),
             Action::BusComp { bus, amount } => self.running.bus_comp(bus, Some(amount), None, None),
             Action::BusCompMix { bus, percent } => {
                 self.running.bus_comp(bus, None, Some(percent), None)
@@ -374,6 +375,7 @@ fn kind_of(change: &Change) -> EventKind {
         Change::Refused { .. } | Change::NoBackup { .. } => EventKind::Refused,
         Change::Slow { .. } => EventKind::Slow,
         Change::Recording { .. } => EventKind::Recording,
+        Change::Event { here, .. } => EventKind::Acted { here: *here },
     }
 }
 
@@ -474,6 +476,7 @@ impl Desk for EngineDesk {
             midi: None,
             talk: running.is_talking(),
             pfl: running.is_pfl(),
+            events_on: running.events_on(),
             vcas: running.spec.vcas.iter().map(vca_view).collect(),
         }
     }

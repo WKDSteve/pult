@@ -106,7 +106,9 @@ Der ganze Zustand als JSON. `503 not_ready`, bis der Besitzer der Route das erst
 - `peak_db` ist die höchste Spitze seit dem vorigen Zustand, `null` bei Stille. Ein neuer Zustand entsteht höchstens
   zehnmal pro Sekunde; `pult run` berichtet alle 200 ms.
 - `events` sind die letzten 32 Ereignisse; `seq` zählt hoch und zeigt, welche ein Client schon kennt. `type` ist `lost`,
-  `back`, `refused` oder `slow`.
+  `back`, `refused` oder `slow`. Was ein Ereignis des Profils getan hat, steht unter dem Typ seines Auslösers: `lost`, wenn
+  ein Gerät oder Programm ging, `back`, wenn es kam; sein Text beginnt mit `event:`.
+- `events_on` sagt, ob die Ereignisse des Profils handeln, und ist `null`, wenn es keine hat (oder ein älteres pult läuft).
 - `backup_for` steht an einem Bus nur, solange er auf seinem Ersatzgerät spielt, und nennt sein eigenes Gerät; `device` ist dann
   der Ersatz.
 - `gain_db`, `pan`, `muted` und `buses` nennen das Ziel. Läuft eine Rampe, folgt der Ton noch.
@@ -233,6 +235,7 @@ Eine Operation als JSON-Objekt, `Content-Type: application/json`. Unbekannte Fel
 | `input/<n>/talkback` | `true` oder `false`: Talkback-Mikrofon, still bis `talk` |
 | `talk` | `true` oder `false`: Talkback-Mikrofone offen, Monitor-Busse gedimmt |
 | `pfl` | `true` oder `false`: Solo hört auf dem Monitor-Bus vor dem Fader (PFL) statt danach (AFL) |
+| `events` | `true` oder `false`: die Ereignisse des Profils handeln (`[[event]]`, siehe [`USAGE.md`](USAGE.md)) |
 | `bus/<name>/monitor` | `true` oder `false`: der Monitor-Bus, auf dem allein Solo wirkt |
 | `send/<n>/<bus>` | Zahl, der Pegel dieser Kreuzung in dB (wie ein Gain, gleitet mit `ramp_ms`); 0 am Anfang |
 | `sendpre/<n>/<bus>` | `true` (vor dem Fader des Eingangs) oder `false` (danach, am Anfang) |

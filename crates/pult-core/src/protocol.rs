@@ -56,6 +56,10 @@ pub struct State {
     /// Solo on a monitor bus listens before the fader (PFL) instead of after it (AFL).
     #[serde(default)]
     pub pfl: bool,
+    /// Whether the events of the profile act; `null` when it has none, and from a run older than
+    /// them.
+    #[serde(default)]
+    pub events_on: Option<bool>,
     /// The VCA groups, in profile order; none from a run older than them.
     #[serde(default)]
     pub vcas: Vec<VcaState>,
@@ -416,8 +420,10 @@ impl EventState {
             seq,
             elapsed_s: event.elapsed.as_secs(),
             event_type: match event.kind {
-                EventKind::Lost => EventType::Lost,
-                EventKind::Back => EventType::Back,
+                // What an event of the profile did goes by what set it off: a client of before
+                // events knows no word of its own for it.
+                EventKind::Lost | EventKind::Acted { here: false } => EventType::Lost,
+                EventKind::Back | EventKind::Acted { here: true } => EventType::Back,
                 // A client of before recordings knows no other word for "it does not go on".
                 EventKind::Refused | EventKind::Recording => EventType::Refused,
                 EventKind::Slow => EventType::Slow,
@@ -469,6 +475,7 @@ impl State {
             midi: view.midi.clone(),
             talk: view.talk,
             pfl: view.pfl,
+            events_on: view.events_on,
             vcas: view
                 .vcas
                 .iter()
@@ -867,6 +874,7 @@ fn set_of(command: &Command) -> Option<(Place, String, OpValue, u32)> {
         Command::SendPre(input, to, pre) => at(Crossing(input, to), "sendpre", Switch(pre)),
         Command::Talk(on) => at(Route, "talk", Switch(on)),
         Command::Pfl(on) => at(Route, "pfl", Switch(on)),
+        Command::Events(on) => at(Route, "events", Switch(on)),
         // The limiter of an input has no lookahead.
         Command::InputLimit(_, LimitChange::Lookahead(_))
         | Command::Vca(..)
@@ -943,6 +951,7 @@ fn is_switch(binding: Binding) -> bool {
             | Binding::Vca(_, VcaParam::Mute | VcaParam::Safe)
             | Binding::Talk
             | Binding::Pfl
+            | Binding::Events
     )
 }
 
@@ -1187,6 +1196,14 @@ mod tests {
             text,
             r#"{"seq":7,"elapsed_s":5,"type":"back","text":"A1 Focusrite is back"}"#
         );
+        // What an event of the profile did goes by what set it off.
+        for (here, word) in [(true, EventType::Back), (false, EventType::Lost)] {
+            let event = EventView {
+                kind: EventKind::Acted { here },
+                ..event.clone()
+            };
+            assert_eq!(EventState::new(8, &event).event_type, word);
+        }
     }
 
     #[test]
@@ -1361,6 +1378,10 @@ mod tests {
         assert_eq!(
             action(r#"{"op":"set","address":"pfl","value":true}"#),
             Ok(Action::Pfl { on: true })
+        );
+        assert_eq!(
+            action(r#"{"op":"set","address":"events","value":false}"#),
+            Ok(Action::Events { on: false })
         );
     }
 

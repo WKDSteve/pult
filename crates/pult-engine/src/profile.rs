@@ -5,6 +5,7 @@
 //! record_dir = 'D:\Takes'      # optional: the folder recordings go to, a full path; without it
 //!                              # the folder pult in your music
 //! pfl = false                  # optional: true lets solo on a monitor bus listen before the fader
+//! events_on = false            # optional: true lets the [[event]] tables below act
 //!
 //! [[bus]]
 //! name = "A1"                  # 1 to 8 letters, digits, - or _
@@ -124,10 +125,22 @@
 //! [[scene.bus.eq]]             # one band of this bus's equalizer
 //! band = 2
 //! gain_db = 3                  # only what differs; also kind, freq_hz, q
+//!
+//! [[event]]                    # what happens by itself, with events_on = true
+//! when = "device_lost"         # or device_back, program_start, program_end
+//! of = 1                       # optional: the input, or a bus by its name; else any
+//! scene = "abend"              # either a scene, or one setting of a target:
+//!
+//! [[event]]
+//! when = "program_start"
+//! target = "input/2"           # also "bus/A1", "vca/Band"
+//! gain_db = -12                # or mute = true
+//! ramp_ms = 500                # optional
 //! ```
 //!
 //! Unknown keys are errors, so a typo does not silently fall back to a default.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::RangeInclusive;
 use std::path::Path;
@@ -138,6 +151,7 @@ use toml::Spanned;
 use std::fmt::Write as _;
 
 use pult_core::busmix::MixMode;
+use pult_core::control::Target;
 use pult_core::deess::DeessSettings;
 use pult_core::duck::{DuckChange, DuckSettings};
 use pult_core::eq::BandChange;
@@ -149,6 +163,7 @@ use pult_core::strip::StripSettings;
 use pult_core::{Band, BandKind, EQ_BANDS, MAX_RAMP_MS};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value};
 
+use crate::events::{EventAction, EventSpec, EventTarget, Trigger};
 use crate::live::quoted;
 use crate::{
     BusSpec, Error, InputKind, InputSpec, RouteSpec, SceneBus, SceneInput, SceneSpec, SceneVca,
@@ -196,6 +211,32 @@ struct File {
     scene: Vec<SceneEntry>,
     #[serde(default)]
     vca: Vec<VcaEntry>,
+    #[serde(default)]
+    event: Vec<EventEntry>,
+    #[serde(default)]
+    events_on: bool,
+}
+
+/// The input or the bus an event is about.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum SourceEntry {
+    Input(i64),
+    Bus(String),
+}
+
+#[derive(Debug, Deserialize)]
+struct EventEntry {
+    when: Option<String>,
+    of: Option<SourceEntry>,
+    scene: Option<String>,
+    target: Option<String>,
+    mute: Option<bool>,
+    gain_db: Option<f32>,
+    ramp_ms: Option<u32>,
+    /// Any other key, so the error can say what an event may do.
+    #[serde(flatten)]
+    other: BTreeMap<String, toml::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1056,6 +1097,8 @@ pub fn parse(text: &str) -> Result<RouteSpec, ProfileError> {
         pfl: file.pfl,
         vcas: Vec::with_capacity(file.vca.len()),
         record_dir: file.record_dir,
+        events: Vec::with_capacity(file.event.len()),
+        events_on: file.events_on,
     };
     for entry in file.vca {
         vca(text, entry, &mut spec)?;
@@ -1071,11 +1114,139 @@ pub fn parse(text: &str) -> Result<RouteSpec, ProfileError> {
         }
         spec.scenes.push(scene);
     }
+    for (index, entry) in file.event.into_iter().enumerate() {
+        let event = event(index + 1, &entry, &spec)?;
+        spec.events.push(event);
+    }
     spec.validate().map_err(|err| match err {
         Error::InvalidRoute(why) => ProfileError(why),
         other => ProfileError(other.to_string()),
     })?;
     Ok(spec)
+}
+
+/// The event `entry`, the `number`th of the profile, against what the route `spec` has.
+fn event(number: usize, entry: &EventEntry, spec: &RouteSpec) -> Result<EventSpec, ProfileError> {
+    let words = Trigger::ALL.map(Trigger::word).join(", ");
+    let Some(word) = &entry.when else {
+        return fail(format!("event {number} has no when; it is one of {words}"));
+    };
+    let Some(when) = Trigger::ALL.into_iter().find(|t| t.word() == word) else {
+        return fail(format!(
+            "event {number}: when = \"{word}\" is none of {words}"
+        ));
+    };
+    let what = format!("event {number} ({when})");
+    if let Some(key) = entry.other.keys().next() {
+        return fail(format!(
+            "{what}: \"{key}\" is nothing an event can do or knows; it changes to a scene, or sets \
+             mute or gain_db (with ramp_ms) of its target, and of says whose event it is"
+        ));
+    }
+    let of = match &entry.of {
+        None => None,
+        Some(SourceEntry::Bus(name)) => Some(Target::Bus(bus_index(&what, name, &spec.buses)?)),
+        Some(SourceEntry::Input(place)) => Some(event_input(&what, &place.to_string(), spec)?),
+    };
+    let program = |index: usize| spec.inputs[index].kind == InputKind::Process;
+    match of {
+        Some(Target::Input(index)) if program(index) != when.is_program() => {
+            let (is, use_it) = if program(index) {
+                ("a program", "program_start or program_end")
+            } else {
+                ("a device", "device_lost or device_back")
+            };
+            return fail(format!("{what}: input {} is {is}; use {use_it}", index + 1));
+        }
+        Some(Target::Bus(_)) if when.is_program() => {
+            return fail(format!(
+                "{what}: a bus is no program; use device_lost or device_back"
+            ));
+        }
+        None if when.is_program() && !(0..spec.inputs.len()).any(program) => {
+            return fail(format!("{what}: no input is a program"));
+        }
+        _ => {}
+    }
+    let action = event_action(&what, entry, spec)?;
+    Ok(EventSpec { when, of, action })
+}
+
+/// The input at the place `number` (from 1) that the event `what` names.
+fn event_input(what: &str, number: &str, spec: &RouteSpec) -> Result<Target, ProfileError> {
+    let count = spec.inputs.len();
+    match number.parse::<usize>() {
+        Ok(place) if (1..=count).contains(&place) => Ok(Target::Input(place - 1)),
+        _ => fail(format!(
+            "{what} names input {number}; inputs are 1 to {count}"
+        )),
+    }
+}
+
+/// The one thing the event `what` does.
+fn event_action(
+    what: &str,
+    entry: &EventEntry,
+    spec: &RouteSpec,
+) -> Result<EventAction, ProfileError> {
+    if entry.ramp_ms.is_some() && entry.gain_db.is_none() {
+        return fail(format!("{what}: ramp_ms goes with gain_db only"));
+    }
+    match (&entry.scene, entry.mute, entry.gain_db) {
+        (Some(name), None, None) => {
+            if entry.target.is_some() {
+                return fail(format!("{what}: a scene needs no target"));
+            }
+            let same = |scene: &&SceneSpec| scene.name.eq_ignore_ascii_case(name);
+            match spec.scenes.iter().find(same) {
+                Some(scene) => Ok(EventAction::Scene(scene.name.clone())),
+                None => fail(format!("{what}: there is no scene \"{name}\"")),
+            }
+        }
+        (None, Some(on), None) => Ok(EventAction::Mute(event_target(what, entry, spec)?, on)),
+        (None, None, Some(gain_db)) => {
+            check_gain(what, gain_db)?;
+            let ramp_ms = entry.ramp_ms.unwrap_or(0);
+            if ramp_ms > MAX_RAMP_MS {
+                return fail(format!(
+                    "{what}: ramp_ms must be at most {MAX_RAMP_MS}, not {ramp_ms}"
+                ));
+            }
+            let target = event_target(what, entry, spec)?;
+            Ok(EventAction::Gain(target, gain_db, ramp_ms))
+        }
+        _ => fail(format!(
+            "{what} needs exactly one of scene, mute and gain_db"
+        )),
+    }
+}
+
+/// Whose setting the event `what` changes: `input/2`, `bus/A1` or `vca/Band`.
+fn event_target(
+    what: &str,
+    entry: &EventEntry,
+    spec: &RouteSpec,
+) -> Result<EventTarget, ProfileError> {
+    let Some(target) = &entry.target else {
+        return fail(format!(
+            "{what} needs a target: \"input/2\", \"bus/A1\" or \"vca/Band\""
+        ));
+    };
+    match target.split_once('/') {
+        Some(("input", number)) => event_input(what, number, spec).map(EventTarget::Strip),
+        Some(("bus", name)) => {
+            let bus = bus_index(what, name, &spec.buses)?;
+            Ok(EventTarget::Strip(Target::Bus(bus)))
+        }
+        Some(("vca", name)) => {
+            let vca = pult_core::vca::find(name, spec.vcas.iter().map(|vca| &vca.name))
+                .map_err(|why| ProfileError(format!("{what}: {why}")))?;
+            Ok(EventTarget::Vca(spec.vcas[vca].name.clone()))
+        }
+        _ => fail(format!(
+            "{what}: \"{target}\" is no target; it is \"input/2\", \"bus/A1\" or \"vca/Band\""
+        )),
+    }
 }
 
 /// The line of `text` that byte `at` is in, from 1.
@@ -1247,6 +1418,9 @@ pub fn render(spec: &RouteSpec) -> String {
     if spec.pfl {
         let _ = writeln!(text, "pfl = true");
     }
+    if spec.events_on {
+        let _ = writeln!(text, "events_on = true");
+    }
     text.push_str(&text_line("record_dir", spec.record_dir.as_ref()));
     for bus in &spec.buses {
         let _ = write!(
@@ -1296,7 +1470,41 @@ pub fn render(spec: &RouteSpec) -> String {
     for scene in &spec.scenes {
         render_scene(&mut text, spec, scene);
     }
+    for event in &spec.events {
+        render_event(&mut text, spec, event);
+    }
     text
+}
+
+/// The `[[event]]` table of `event`.
+fn render_event(text: &mut String, spec: &RouteSpec, event: &EventSpec) {
+    let _ = write!(text, "\n[[event]]\nwhen = \"{}\"\n", event.when);
+    let _ = match event.of {
+        None => Ok(()),
+        Some(Target::Input(index)) => writeln!(text, "of = {}", index + 1),
+        Some(Target::Bus(index)) => writeln!(text, "of = {}", quoted(&spec.buses[index].name)),
+    };
+    let target = |target: &EventTarget| {
+        quoted(&match target {
+            EventTarget::Strip(Target::Input(index)) => format!("input/{}", index + 1),
+            EventTarget::Strip(Target::Bus(index)) => format!("bus/{}", spec.buses[*index].name),
+            EventTarget::Vca(name) => format!("vca/{name}"),
+        })
+    };
+    let _ = match &event.action {
+        EventAction::Scene(name) => writeln!(text, "scene = {}", quoted(name)),
+        EventAction::Mute(whose, on) => {
+            writeln!(text, "target = {}\nmute = {on}", target(whose))
+        }
+        EventAction::Gain(whose, gain_db, ramp_ms) => {
+            let _ = writeln!(text, "target = {}\ngain_db = {gain_db}", target(whose));
+            if *ramp_ms > 0 {
+                writeln!(text, "ramp_ms = {ramp_ms}")
+            } else {
+                Ok(())
+            }
+        }
+    };
 }
 
 /// The `[[scene]]` table of `scene` with what it changes.
@@ -1741,6 +1949,7 @@ fn merged(existing: &str, spec: &RouteSpec) -> Option<String> {
     }
 
     set_switch(file.as_table_mut(), "pfl", spec.pfl);
+    set_switch(file.as_table_mut(), "events_on", spec.events_on);
     set_text(file.as_table_mut(), "record_dir", spec.record_dir.as_ref());
 
     let buses = file.get_mut("bus")?.as_array_of_tables_mut()?;
@@ -2014,6 +2223,173 @@ mod tests {
             Err(ProfileError(message)) => message,
             Ok(spec) => panic!("expected an error, got {spec:?}"),
         }
+    }
+
+    const EVENTS: &str = r#"
+[[bus]]
+name = "A1"
+device = "boxes"
+
+[[input]]
+device = "mic"
+buses = ["A1"]
+
+[[input]]
+process = "Spotify"
+buses = ["A1"]
+
+[[vca]]
+name = "Band"
+inputs = [1]
+
+[[scene]]
+name = "abend"
+
+[[scene.input]]
+input = 1
+gain_db = -12
+"#;
+
+    #[test]
+    fn events_change_to_a_scene_mute_or_set_a_gain_and_survive_a_save() {
+        let text = format!(
+            "events_on = true\n{EVENTS}\n\
+             [[event]]\nwhen = \"device_lost\"\nof = 1\nscene = \"ABEND\"\n\
+             [[event]]\nwhen = \"device_back\"\nof = \"A1\"\ntarget = \"bus/A1\"\nmute = false\n\
+             [[event]] # a comment\nwhen = \"program_start\"\ntarget = \"input/1\"\ngain_db = -12.5\n\
+             ramp_ms = 300\n\
+             [[event]]\nwhen = \"program_end\"\nof = 2\ntarget = \"vca/band\"\ngain_db = 0\n"
+        );
+        let spec = parse(&text).expect("a valid profile");
+        assert!(spec.events_on);
+        let strip = EventTarget::Strip;
+        let event = |when, of, action| EventSpec { when, of, action };
+        assert_eq!(
+            spec.events,
+            [
+                event(
+                    Trigger::DeviceLost,
+                    Some(Target::Input(0)),
+                    EventAction::Scene("abend".into())
+                ),
+                event(
+                    Trigger::DeviceBack,
+                    Some(Target::Bus(0)),
+                    EventAction::Mute(strip(Target::Bus(0)), false)
+                ),
+                event(
+                    Trigger::ProgramStart,
+                    None,
+                    EventAction::Gain(strip(Target::Input(0)), -12.5, 300)
+                ),
+                event(
+                    Trigger::ProgramEnd,
+                    Some(Target::Input(1)),
+                    EventAction::Gain(EventTarget::Vca("Band".into()), 0.0, 0)
+                ),
+            ]
+        );
+        assert_eq!(parse(&render(&spec)).as_ref(), Ok(&spec));
+
+        // Switched off in the run and saved: the events and their comments stay.
+        let mut off = spec;
+        off.events_on = false;
+        let saved = merge(&text, &off);
+        assert!(saved.contains("[[event]] # a comment"), "{saved}");
+        assert_eq!(parse(&saved).as_ref(), Ok(&off));
+        assert!(
+            !parse(EVENTS).expect("no events").events_on,
+            "off is the default"
+        );
+    }
+
+    #[test]
+    fn the_events_of_the_example_are_valid() {
+        let text = EXAMPLE
+            .replace("\r\n", "\n")
+            .replace("# events_on = true\n", "events_on = true\n");
+        let (rest, events) = text.split_once("# [[event]]\n").expect("events");
+        let events = events.replace("\n# ", "\n").replace("\n#\n", "\n");
+        let events = events.trim_start_matches("# ");
+        let spec = parse(&format!("{rest}[[event]]\n{events}")).expect("valid events");
+        assert!(spec.events_on);
+        assert_eq!(spec.events.len(), 2);
+    }
+
+    #[test]
+    fn an_event_can_do_nothing_else() {
+        let why = |lines: &str| error(&format!("{EVENTS}\n[[event]]\n{lines}"));
+        let lost = |lines: &str| why(&format!("when = \"device_lost\"\n{lines}"));
+        for other in [
+            "save = true",
+            "stop = true",
+            "run = \"calc.exe\"",
+            "pan = 0.5",
+        ] {
+            let key = other.split_once(' ').expect("a key").0;
+            let why = lost(other);
+            assert!(
+                why.contains(&format!(
+                    "event 1 (device_lost): \"{key}\" is nothing an event can do"
+                )) && why.contains("scene")
+                    && why.contains("mute or gain_db"),
+                "{why}"
+            );
+        }
+        assert!(lost("scene = \"abend\"\nsave = true").contains("\"save\" is nothing"));
+        for (lines, said) in [
+            ("", "exactly one of scene, mute and gain_db"),
+            ("scene = \"abend\"\nmute = true", "exactly one of"),
+            (
+                "target = \"input/1\"\nmute = true\ngain_db = 0",
+                "exactly one of",
+            ),
+            ("scene = \"laut\"", "there is no scene \"laut\""),
+            (
+                "scene = \"abend\"\ntarget = \"input/1\"",
+                "a scene needs no target",
+            ),
+            ("mute = true", "needs a target"),
+            ("target = \"input/3\"\nmute = true", "inputs are 1 to 2"),
+            ("target = \"bus/A2\"\nmute = true", "names bus \"A2\""),
+            ("target = \"vca/Drums\"\nmute = true", "Drums"),
+            ("target = \"input/1/eq\"\nmute = true", "inputs are 1 to 2"),
+            ("target = \"talk\"\nmute = true", "\"talk\" is no target"),
+            ("target = \"input/1\"\ngain_db = 99", "99"),
+            (
+                "target = \"input/1\"\nmute = true\nramp_ms = 5",
+                "ramp_ms goes with gain_db",
+            ),
+            (
+                "target = \"input/1\"\ngain_db = 0\nramp_ms = 60001",
+                "at most",
+            ),
+            ("of = 0\nscene = \"abend\"", "inputs are 1 to 2"),
+            ("of = -1\nscene = \"abend\"", "inputs are 1 to 2"),
+            (
+                "of = 2\nscene = \"abend\"",
+                "input 2 is a program; use program_start",
+            ),
+        ] {
+            let why = lost(lines);
+            assert!(why.contains(said), "{lines}: {why}");
+        }
+        let program = |of: &str| {
+            why(&format!(
+                "when = \"program_end\"\nof = {of}\nscene = \"abend\""
+            ))
+        };
+        assert!(program("1").contains("input 1 is a device; use device_lost"));
+        assert!(program("\"A1\"").contains("a bus is no program"));
+        assert!(why("scene = \"abend\"").contains("event 1 has no when"));
+        assert!(
+            why("when = \"12:00\"\nscene = \"abend\"").contains("none of device_lost, device_back")
+        );
+        let devices = EVENTS.replace("process =", "device =");
+        let none = error(&format!(
+            "{devices}\n[[event]]\nwhen = \"program_end\"\nscene = \"abend\""
+        ));
+        assert!(none.contains("no input is a program"), "{none}");
     }
 
     const TWO_BUSES: &str = r#"

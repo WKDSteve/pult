@@ -29,6 +29,12 @@ return {
     title = "Scenes in the profile switch gain, pan, mute, matrix and the effects without a dropout, crossfaded",
     docs = "docs/USAGE.md",
   },
+  -- No sheet: a device or a program has to come and go (pult-engine/src/events.rs tests the decision and the action).
+  {
+    id = "pult.events",
+    title = "Events in the profile: a device or program that goes or comes changes a scene, a mute or a gain by itself",
+    docs = "docs/USAGE.md",
+  },
   {
     id = "pult.programs",
     title = "The sound of one program as an input (--from app:Spotify), picked up again when it restarts",

@@ -4,6 +4,8 @@
 
 # Buffering per input in milliseconds (1 to 2000). Raise it if you hear dropouts.
 latency_ms = 40
+# Lets the [[event]] tables at the end act by themselves; off without this line.
+# events_on = true
 
 # A bus is a mix played on one output device; every input is resampled to its rate.
 [[bus]]
@@ -91,3 +93,19 @@ mute = true
 # [[scene.bus.eq]]           # also eq_on above, to switch all bands
 # band = 1
 # gain_db = 3
+
+# An event does something by itself when a device goes or comes back, or a program that is an
+# input starts or ends: it changes to a scene, mutes or sets a gain, nothing else. Only with
+# events_on = true above; remove the # to try.
+# [[event]]
+# when = "device_lost"       # also device_back, program_start, program_end
+# of = 2                     # optional: the second [[input]], or a bus by its name; else any
+# target = "bus/A1"          # also "input/1", "vca/Band"; or no target and scene = "abend"
+# gain_db = -6               # or mute = true
+# ramp_ms = 500              # optional
+#
+# [[event]]
+# when = "device_back"
+# of = 2
+# target = "bus/A1"
+# gain_db = 0

@@ -40,6 +40,7 @@ impl Source {
             Self::Desk(EventKind::Refused) => ("NOT YET", p.solo),
             Self::Desk(EventKind::Slow) => ("SLOW", p.solo),
             Self::Desk(EventKind::Recording) => ("REC END", p.solo),
+            Self::Desk(EventKind::Acted { .. }) => ("EVENT", p.solo),
             Self::Refused => ("REFUSED", p.mute),
             Self::Done => ("DONE", p.ok),
             Self::Settings => ("SETTINGS", p.mute),

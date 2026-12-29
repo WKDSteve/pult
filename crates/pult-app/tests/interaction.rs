@@ -949,6 +949,22 @@ fn a_route_without_scenes_offers_none() {
 }
 
 #[test]
+fn the_events_have_a_switch_where_the_profile_has_some() {
+    let mut harness = harness();
+    harness.run_steps(2);
+    let label = "Let the events of the profile act";
+    assert!(harness.query_by_label(label).is_none(), "no events");
+    let app = harness.state_mut();
+    app.desk
+        .act(Action::Events { on: true })
+        .expect("events of the demo");
+    harness.run_steps(2);
+    harness.get_by_label(label).click();
+    let view = desk_view(&mut harness);
+    assert_eq!(view.events_on, Some(false));
+}
+
+#[test]
 fn saving_the_profile_says_so() {
     let mut harness = harness();
     harness.run_steps(2);
